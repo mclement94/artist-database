@@ -14,7 +14,11 @@ import os
 
 class Config:
     # IMPORTANT: Playwright needs this set early (like in your original app.py)
-    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "0")
+    # /app/browsers exists in Docker; locally fall back to "0" (browsers inside the venv)
+    os.environ.setdefault(
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "/app/browsers" if os.path.isdir("/app/browsers") else "0",
+    )
 
     BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 

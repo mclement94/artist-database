@@ -5,12 +5,17 @@ services:
     build: .
     container_name: artist-database-app
     ports:
-      - "5000:5000"
+      - "8080:5000"
     volumes:
       - ./uploads:/app/uploads
       - ./instance:/app/instance
+      - ./database.db:/app/database.db
+      - ./certificate_templates.db:/app/certificate_templates.db
+      - ./browsers:/app/browsers
     environment:
       - FLASK_APP=app.py
       - FLASK_ENV=development
+      - PLAYWRIGHT_BROWSERS_PATH=/app/browsers
+    restart: unless-stopped
     stdin_open: true
     tty: true

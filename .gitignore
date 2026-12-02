@@ -36,3 +36,6 @@ __pycache__/
 venv/
 __pycache__/
 *.pyc
+
+# Playwright browsers (downloaded, not source)
+browsers/

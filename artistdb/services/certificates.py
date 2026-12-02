@@ -49,7 +49,14 @@ def get_or_create_unlayer_print_template() -> UnlayerPrintTemplate:
     return tpl
 
 
-def merge_unlayer_print_html(template_html: str, artwork: Artwork, *, artist_name: str, upload_folder: str) -> str:
+def merge_unlayer_print_html(
+    template_html: str,
+    artwork: Artwork,
+    *,
+    artist_name: str,
+    upload_folder: str,
+    extra_values: Dict[str, str] | None = None,
+) -> str:
     """
     Replace placeholders in the print-layout template with artwork values.
     """
@@ -86,7 +93,12 @@ def merge_unlayer_print_html(template_html: str, artwork: Artwork, *, artist_nam
         "price": _safe_text(artwork.price),
         "notes": _safe_text(artwork.notes),
         "description": _safe_text(artwork.description),
+        # QR / box link (filled in by the caller via extra_values)
+        "box_url": "",
+        "qr_code_url": "",
     }
+    if extra_values:
+        values.update({k: str(html_escape(v)) for k, v in extra_values.items()})
 
     out = template_html or ""
     for key, val in values.items():
@@ -101,13 +113,18 @@ def merge_unlayer_print_html(template_html: str, artwork: Artwork, *, artist_nam
         for pat in patterns:
             out = pat.sub(val, out)
 
-    if not img_uri:
-        out = strip_empty_image_tags(out)
-
-    return out
+    return strip_empty_image_tags(out)
 
 
-def render_print_layout_pages_html(artworks: list[Artwork], *, template_html: str, artist_name: str, upload_folder: str) -> str:
+def render_print_layout_pages_html(
+    artworks: list[Artwork],
+    *,
+    template_html: str,
+    artist_name: str,
+    upload_folder: str,
+    extra_values_for=None,
+) -> str:
+    """extra_values_for: optional callable(artwork) -> dict of extra merge-tag values."""
     pages = []
     for artwork in artworks:
         page_html = merge_unlayer_print_html(
@@ -115,6 +132,7 @@ def render_print_layout_pages_html(artworks: list[Artwork], *, template_html: st
             artwork,
             artist_name=artist_name,
             upload_folder=upload_folder,
+            extra_values=extra_values_for(artwork) if extra_values_for else None,
         )
         pages.append(f"<section class=\"print-page\">{page_html}</section>")
 

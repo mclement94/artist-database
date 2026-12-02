@@ -48,3 +48,26 @@ def current_location(artwork_id: int):
         .order_by(LocationLog.changed_at.desc())
         .first()
     )
+
+
+def box_qr_values(secret_key: str, artwork_id: int) -> dict:
+    """
+    Merge-tag values for print templates:
+      %%box_url%%     -> signed link to the box page
+      %%qr_code_url%% -> data: URI of a QR code PNG pointing at box_url
+    Must be called inside a request (uses url_for / request.url_root).
+    """
+    import base64
+    import io
+
+    import qrcode
+    from flask import url_for
+
+    token = make_box_token(secret_key, artwork_id)
+    box_url = f"{public_base_url()}{url_for('box.box_page', artwork_id=artwork_id, token=token)}"
+
+    buf = io.BytesIO()
+    qrcode.make(box_url).save(buf)
+    qr_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+    return {"box_url": box_url, "qr_code_url": qr_uri}

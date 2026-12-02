@@ -34,7 +34,7 @@
     <div class="left">
       <strong>Print Layout Designer</strong>
       <span class="status" id="status">Loading…</span>
-      <span class="hint">Tip: Add image blocks and set URLs to <code>%%artwork_image_url_1%%</code>, etc., for multiple images.</span>
+      <span class="hint">Tip: Add image blocks and set URLs to <code>%%artwork_image_url_1%%</code>, etc., for multiple images. For the box QR code, add an image block with URL <code>%%qr_code_url%%</code>.</span>
     </div>
 
     <div class="right">
@@ -75,7 +75,9 @@
       { name: "Status", value: "%%status%%" },
       { name: "Price", value: "%%price%%" },
       { name: "Notes", value: "%%notes%%" },
-      { name: "Description", value: "%%description%%" }
+      { name: "Description", value: "%%description%%" },
+      { name: "QR code (image URL)", value: "%%qr_code_url%%" },
+      { name: "Box page link", value: "%%box_url%%" }
     ];
 
     async function apiGetTemplate(){

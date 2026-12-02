@@ -15,6 +15,7 @@ from markupsafe import escape as html_escape
 
 from ..extensions import db
 from ..models import Artwork
+from ..services.box import box_qr_values
 from ..services.certificates import (
     get_or_create_unlayer_template,
     get_or_create_unlayer_print_template,
@@ -153,6 +154,7 @@ def print_designer_pdf():
                 template_html=tpl.html,
                 artist_name=current_app.config["ARTIST_NAME"],
                 upload_folder=current_app.config["UPLOAD_FOLDER"],
+                extra_values_for=lambda a: box_qr_values(current_app.config["SECRET_KEY"], a.id),
             )
         else:
             merged = render_multiple_artworks_html(
