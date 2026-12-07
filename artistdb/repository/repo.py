@@ -32,6 +32,7 @@ from .backends import StorageError, WriteConflict
 
 ARTWORKS, LOGS, META = "Artworks", "LocationLog", "_meta"
 ID_PROTECTION = "Artwork IDs: do not edit (the app finds rows by this ID)"
+THUMB = 600            # pixels: pictures in lists and small previews
 QR_PLACEHOLDER = "XXXX"  # in the Form's pre-filled link, where the artwork goes
 _FILE_ID = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 _ID_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I
@@ -165,6 +166,7 @@ class Repository:
         self._meta, self._gids = {}, {}
         self._templates = {}     # kind -> (time loaded, data)
         self._templates_loading = set()
+        self._template_lock = threading.Lock()
         self._template_ids = {}  # kind -> (json file id, html file id)
 
     # ------------------------------------------------------------------ setup
@@ -280,7 +282,11 @@ class Repository:
             self._snapshot, self._snapshot_at = snap, time.time()
 
     def preload(self):
-        """Load the Sheet and fetch missing pictures before anyone asks (called when the app starts)."""
+        """The Sheet, before anyone asks (the app shows a loading screen meanwhile)."""
+        self.list_artworks()
+
+    def preload_rest(self):
+        """In the background after start: the designs (for PDFs) and any pictures this computer lacks."""
         for kind in ("certificate", "print"):
             try:
                 self.get_template(kind)
@@ -289,7 +295,7 @@ class Repository:
         for artwork in self.list_artworks():
             for file_id in artwork.images:
                 try:
-                    self.image_path(file_id)  # downloads once, then it's on this computer
+                    self.image_sized(file_id, THUMB)  # downloads once, then it's on this computer
                 except Exception:
                     pass
 
@@ -625,16 +631,20 @@ class Repository:
         with open(self.image_path(file_id), "rb") as f:
             return _mime(f.read(8))
 
+    def image_sized(self, file_id: str, max_side: int) -> str:
+        """Local copy of the picture at most max_side pixels wide/high (made once, then kept)."""
+        path = self.image_path(file_id)
+        small = f"{path}.{max_side}"
+        if not os.path.isfile(small):
+            _shrink(path, small, max_side)
+        return small
+
     def image_data_uri(self, file_id: str, max_side: int = 2000) -> str:
         """The picture, at most max_side pixels (plenty for A4 print), ready to put in a PDF page."""
         if not file_id:
             return ""
         try:
-            path = self.image_path(file_id)
-            small = f"{path}.{max_side}"
-            if not os.path.isfile(small):
-                _shrink(path, small, max_side)
-            with open(small, "rb") as f:
+            with open(self.image_sized(file_id, max_side), "rb") as f:
                 data = f.read()
         except Exception:
             return ""
@@ -650,13 +660,24 @@ class Repository:
     # ------------------------------------------------------------------ templates (certificate / print)
 
     def _template_files(self, kind: str):
+        """(json file ID, html file ID) of a saved design; remembered in _meta so we rarely have to search."""
         if not self._template_ids.get(kind):
-            folder = self.folder("templates")
-            ids = (self.drive.find(f"{kind}.json", folder), self.drive.find(f"{kind}.html", folder))
-            if ids[0]:
-                self._template_ids[kind] = ids
-            return ids
+            self.ensure_setup()  # reads _meta
+            known = self._meta.get(f"{kind}_template_files", "").split(",")
+            if len(known) == 2 and all(known):
+                self._template_ids[kind] = tuple(known)
+            else:
+                folder = self.folder("templates")
+                ids = (self.drive.find(f"{kind}.json", folder), self.drive.find(f"{kind}.html", folder))
+                if not all(ids):
+                    return ids
+                self._remember_template_files(kind, ids)
         return self._template_ids[kind]
+
+    def _remember_template_files(self, kind, ids):
+        self._template_ids[kind] = tuple(ids)
+        if self._meta.get(f"{kind}_template_files") != ",".join(ids):
+            self._set_meta(f"{kind}_template_files", ",".join(ids))
 
     def get_template(self, kind: str) -> dict:
         """
@@ -670,17 +691,31 @@ class Repository:
                     self._templates_loading.add(kind)
                     threading.Thread(target=self._reload_template, args=(kind,), daemon=True).start()
                 return hit[1]
+        # First time: download, without holding up the rest of the app (artwork list, ...)
+        with self._template_lock:
+            hit = self._templates.get(kind)
+            if hit:
+                return hit[1]
             out = self._download_template(kind)
-            self._templates[kind] = (time.time(), out)
+            with self._lock:
+                self._templates[kind] = (time.time(), out)
             return out
 
-    def _download_template(self, kind: str) -> dict:
+    def _download_template(self, kind: str, retry: bool = True) -> dict:
         json_id, html_id = self._template_files(kind)
         if not json_id:
             return {"design_json": None, "html": None, "updated_at": None}
-        return {"design_json": self.drive.download(json_id).decode(),
-                "html": self.drive.download(html_id).decode() if html_id else None,
-                "updated_at": self.drive.modified_time(json_id)}
+        try:
+            return {"design_json": self.drive.download(json_id).decode(),
+                    "html": self.drive.download(html_id).decode() if html_id else None,
+                    "updated_at": self.drive.modified_time(json_id)}
+        except StorageError:
+            if not retry:
+                raise
+            # The remembered files are gone (replaced by hand?): search the folder again
+            self._template_ids.pop(kind, None)
+            self._meta.pop(f"{kind}_template_files", None)
+            return self._download_template(kind, retry=False)
 
     def _reload_template(self, kind: str):
         try:
@@ -711,7 +746,7 @@ class Repository:
                 self.drive.update_content(html_id, html.encode(), "text/html")
             else:
                 html_id = self.drive.upload(f"{kind}.html", html.encode(), "text/html", folder)
-            self._template_ids[kind] = (json_id, html_id)
+            self._remember_template_files(kind, (json_id, html_id))
             updated_at = self.drive.modified_time(json_id)
             self._templates[kind] = (time.time(), {"design_json": design_json, "html": html, "updated_at": updated_at})
             return updated_at

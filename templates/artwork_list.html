@@ -140,7 +140,7 @@
                 >
                   <div class="thumb">
                     {% if artwork.image_filename %}
-                      <img src="{{ url_for('artworks.uploaded_file', filename=artwork.image_filename) }}" alt="">
+                      <img src="{{ url_for('artworks.uploaded_file', filename=artwork.image_filename, size=600) }}" alt="">
                     {% endif %}
                   </div>
 

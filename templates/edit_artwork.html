@@ -207,7 +207,7 @@
                 <label class="image-choice">
                   <input type="radio" name="certificate_image_filename" value="{{ filename }}"
                          {% if filename == artwork.certificate_image_filename or (not artwork.certificate_image_filename and loop.first) %}checked{% endif %}>
-                  <img src="{{ url_for('artworks.uploaded_file', filename=filename) }}">
+                  <img src="{{ url_for('artworks.uploaded_file', filename=filename, size=600) }}">
                   <span>{% if filename == artwork.certificate_image_filename %}Certificate image{% elif not artwork.certificate_image_filename and loop.first %}Default certificate image{% else %}Use for certificate{% endif %}</span>
                   <div class="delete-choice">
                     <label>

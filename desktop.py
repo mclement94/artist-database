@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from urllib.parse import unquote
 
 # Inside an installed app Playwright would keep Chromium in the .app (lost on every update).
@@ -107,14 +108,46 @@ def _check_quietly():
     updater.available = updater.latest()
 
 
-def _preload():
-    """Fetch the Sheet while the window opens, so the artwork list is ready when you click it."""
+LOADING_PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; font-family: -apple-system, system-ui, sans-serif; background: #fafafa; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; color: #333; }
+  .spin { width: 44px; height: 44px; border: 4px solid #ddd; border-top-color: #111; border-radius: 50%;
+          animation: s 0.9s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  #slow { color: #888; font-size: 14px; visibility: hidden; }
+</style></head><body>
+  <div class="spin"></div>
+  <div style="font-size:18px">Loading the artworks…</div>
+  <div id="slow">Still loading. This can take a bit longer on a slow internet connection.</div>
+  <script>setTimeout(function () { document.getElementById('slow').style.visibility = 'visible'; }, 12000);</script>
+</body></html>"""
+
+
+def _load_then_show(url):
+    """While the loading screen shows: fetch the Sheet and the designs. Then show the app; pictures follow quietly."""
     from artistdb.repository import NotConfigured, get_repo
-    with app.app_context():
-        try:
-            get_repo().preload()
-        except NotConfigured:
-            pass  # first start: the setup page asks for the connection link
+    done = threading.Event()
+
+    def load():
+        with app.app_context():
+            try:
+                get_repo().preload()
+            except NotConfigured:
+                pass  # first start: the setup page asks for the connection link
+            except Exception:
+                log.exception("loading the Sheet failed")  # the app's pages explain what's wrong
+            finally:
+                done.set()
+            try:
+                get_repo().preload_rest()
+            except Exception:
+                log.exception("loading designs and pictures failed")
+
+    threading.Thread(target=load, daemon=True).start()
+    started = time.time()
+    done.wait(timeout=60)  # never keep people waiting forever
+    log.info("loading screen shown for %.1fs", time.time() - started)
+    window.load_url(url)
 
 
 def main():
@@ -130,11 +163,10 @@ def main():
         threading.Event().wait(0.05)
     _background(documents.ensure_chromium, "installing the PDF engine")
     _background(_check_quietly, "update check")
-    _background(_preload, "loading the Sheet")
 
-    window = webview.create_window("Artist Database", url, js_api=Api(url),
+    window = webview.create_window("Artist Database", html=LOADING_PAGE, js_api=Api(url),
                                    width=1280, height=860, min_size=(900, 600))
-    webview.start(menu=[Menu("Help", [
+    webview.start(_load_then_show, (url,), menu=[Menu("Help", [
         MenuAction("Check for Updates…", check_updates),
         MenuAction("Show Log File", show_log),
         MenuAction(f"Version {VERSION}", lambda: None),

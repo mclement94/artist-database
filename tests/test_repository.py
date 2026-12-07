@@ -429,7 +429,7 @@ def test_preload_fetches_pictures(repo, fakes, tmp_path):
     fid = repo.upload_image(aid, "a.png", PNG)
     repo.update_artwork(aid, {"images": fid})
     colleague = Repository(sheets, drive, image_cache_dir=str(tmp_path / "new-mac"), user_name="bob")
-    colleague.preload()
+    colleague.preload_rest()
     assert os.path.isfile(str(tmp_path / "new-mac" / fid))
 
 
@@ -464,3 +464,14 @@ def test_pdf_pictures_are_shrunk_and_only_when_used(repo, client, app):
         assert max(Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1]))).size) == 2000
         html = documents.pages("<h1>%%artwork_title%%</h1>", [art], "X")
         assert "base64" not in html  # design without pictures or QR: nothing heavy added
+
+
+def test_design_files_are_remembered_in_the_sheet(repo, fakes, tmp_path):
+    from artistdb.repository import Repository
+    sheets, drive = fakes
+    repo.save_template("print", "{}", "<p>label</p>")
+    colleague = Repository(sheets, drive, image_cache_dir=str(tmp_path / "c2"), user_name="bob")
+    finds = []
+    real_find = drive.find
+    drive.find = lambda *a, **k: finds.append(a) or real_find(*a, **k)
+    assert colleague.get_template("print")["html"] == "<p>label</p>" and finds == []  # no searching

@@ -49,12 +49,14 @@ def _uploaded_images():
 def uploaded_file(filename):
     """Serve an artwork image (from the local cache, downloaded from Drive if needed)."""
     repo = get_repo()
+    size = request.args.get("size", type=int)  # ?size=600: a smaller copy, much faster to show
     try:
-        path = repo.image_path(filename)
+        path = repo.image_sized(filename, min(size, 4000)) if size else repo.image_path(filename)
     except NotFound:
         abort(404)
-    resp = send_file(path, mimetype=repo.image_mime(filename), max_age=86400)
-    return resp
+    with open(path, "rb") as f:
+        mime = "image/png" if f.read(8) == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    return send_file(path, mimetype=mime, max_age=86400)
 
 
 @bp.route("/artworks")
