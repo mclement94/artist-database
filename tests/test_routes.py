@@ -303,3 +303,13 @@ def test_qr_form_page(client, repo):
     assert b"Saved" in r.data and b"Try it" in r.data and "entry.1=" in repo.qr_form_url()
     client.post("/qr-form", data={"remove": "1"})
     assert repo.qr_form_url() == ""
+
+
+def test_print_certificates_for_selection(client, repo):
+    a, b = add(client, title="One"), add(client, title="Two")
+    assert client.get("/certificates/pdf").status_code == 400                       # nothing selected
+    assert b"No certificate design" in client.get(f"/certificates/pdf?ids={a}").data  # no design yet
+    repo.save_template("certificate", "{}", "<h1>%%artwork_title%%</h1>")
+    r = client.get(f"/certificates/pdf?ids={a}&ids={b}")
+    assert r.status_code == 200 and r.data[:4] == b"%PDF" and b"certificates.pdf" in r.headers["Content-Disposition"].encode()
+    assert b"Print certificates" in client.get("/artworks").data

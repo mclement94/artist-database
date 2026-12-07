@@ -30,7 +30,7 @@ window.addEventListener("beforeunload", function (e) {
 
 // PDFs (certificate, box label, print). In the app window they open in Preview; in a browser, in a new tab.
 function isPdfUrl(url) {
-  return /\/certificate$|\/box-label$|\/print-designer\/pdf$/.test(new URL(url, location.href).pathname);
+  return /\/certificate$|\/box-label$|\/print-designer\/pdf$|\/certificates\/pdf$/.test(new URL(url, location.href).pathname);
 }
 window.openPdf = function (url) {
   url = new URL(url, location.href).href;

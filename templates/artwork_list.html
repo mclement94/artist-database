@@ -15,7 +15,8 @@
         <h2 style="margin:0;">List Of Artworks</h2>
         <div class="header-actions">
           <a class="btn" href="{{ url_for('artworks.add_artwork') }}">Add artwork</a>
-          <button class="btn" id="printSelectedBtn" type="button" disabled>Print selected</button>
+          <button class="btn" id="printSelectedBtn" type="button" disabled title="Select artworks first">Print labels</button>
+          <button class="btn" id="printCertsBtn" type="button" disabled title="Select artworks first">Print certificates</button>
           <button class="btn" id="printBtn" type="button">Print page</button>
           <form method="post" action="{{ url_for('main.refresh') }}" style="margin:0;">
             <button class="btn" type="submit" title="Load the latest data from the Google Sheet">↻ Refresh</button>
@@ -226,6 +227,7 @@
         selectedCount.textContent = selected.length;
         if (bulkEditSection) bulkEditSection.style.display = hasSelection ? '' : 'none';
         if (printSelectedBtn) printSelectedBtn.disabled = !hasSelection;
+        if (printCertsBtn) printCertsBtn.disabled = !hasSelection;
       }
 
       function apply(){
@@ -324,7 +326,9 @@
       });
 
       const printSelectedBtn = document.getElementById('printSelectedBtn');
-      function openPrintSelected() {
+      const printCertsBtn = document.getElementById('printCertsBtn');
+      // One PDF with a page per selected artwork: labels (Print Layout Designer) or certificates
+      function printSelected(baseUrl) {
         const selected = getSelectedCheckboxes();
         if (selected.length === 0) {
           alert('Select at least one artwork to print.');
@@ -332,8 +336,7 @@
         }
         const params = new URLSearchParams();
         selected.forEach(cb => params.append('ids', cb.value));
-        const url = '{{ url_for("certificates.print_designer_pdf") }}' + '?' + params.toString();
-        openPdf(url);
+        openPdf(baseUrl + '?' + params.toString());
       }
 
       function reset(){
@@ -352,7 +355,8 @@
 
       if (resetBtn) resetBtn.addEventListener('click', reset);
       if (printBtn) printBtn.addEventListener('click', function(){ window.print(); });
-      if (printSelectedBtn) printSelectedBtn.addEventListener('click', openPrintSelected);
+      if (printSelectedBtn) printSelectedBtn.addEventListener('click', () => printSelected('{{ url_for("certificates.print_designer_pdf") }}'));
+      if (printCertsBtn) printCertsBtn.addEventListener('click', () => printSelected('{{ url_for("certificates.certificates_pdf") }}'));
 
       // Drag and drop reordering
       let draggedElement = null;

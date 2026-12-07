@@ -59,14 +59,29 @@ def template_save(kind):
 
 # ---------------------------------------------------------------- PDFs
 
-@bp.route("/artworks/<artwork_id>/certificate")
-def certificate_pdf(artwork_id):
-    artwork = get_repo().get_artwork(artwork_id)
+def certificates(artworks, name: str):
     template = get_repo().get_template("certificate")["html"]
     if not template:
-        return Response("No certificate template saved yet. Open the Certificate Designer and click Save.", 400)
-    return send_pdf(documents.pages(template, [artwork], current_app.config["ARTIST_NAME"]),
-                    f"certificate_{artwork_id}.pdf")
+        return Response("No certificate design saved yet. Open the Certificate Designer and click Save.", 400)
+    return send_pdf(documents.pages(template, artworks, current_app.config["ARTIST_NAME"]), name)
+
+
+def _selected():
+    return get_repo().get_many(v.strip() for v in request.args.getlist("ids") if v.strip())
+
+
+@bp.route("/artworks/<artwork_id>/certificate")
+def certificate_pdf(artwork_id):
+    return certificates([get_repo().get_artwork(artwork_id)], f"certificate_{artwork_id}.pdf")
+
+
+@bp.route("/certificates/pdf")
+def certificates_pdf():
+    """Certificates for the artworks selected in the list, one per page."""
+    artworks = _selected()
+    if not artworks:
+        return Response("Select at least one artwork to print.", 400)
+    return certificates(artworks, "certificates.pdf")
 
 
 @bp.route("/print-designer")
@@ -76,7 +91,7 @@ def print_designer():
 
 @bp.route("/print-designer/pdf")
 def print_designer_pdf():
-    artworks = get_repo().get_many(v.strip() for v in request.args.getlist("ids") if v.strip())
+    artworks = _selected()
     if not artworks:
         return Response("Select at least one artwork to print.", 400)
-    return print_pdf(artworks, "artworks.pdf")
+    return print_pdf(artworks, "labels.pdf")
