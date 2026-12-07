@@ -54,3 +54,4 @@ render-backup/
 build/
 dist/
 *.spec
+packaging/icon-preview.png

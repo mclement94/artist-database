@@ -11,7 +11,7 @@ venv/bin/pip install -q -r requirements.txt pyinstaller pywebview
 rm -rf build dist
 # Never ship a browser inside the app (the app downloads Chromium on first start)
 rm -rf "$(venv/bin/python -c "import playwright, os; print(os.path.dirname(playwright.__file__))")/driver/package/.local-browsers"
-[ -f packaging/icon.icns ] || venv/bin/python packaging/make_icon.py
+venv/bin/python packaging/make_icon.py   # app icon from packaging/icon-source.png
 venv/bin/pyinstaller --noconfirm --clean --workpath build/work --windowed --log-level WARN \
   --name "$NAME" \
   --icon packaging/icon.icns \
