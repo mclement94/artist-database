@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Connect to the Google Sheet</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <style>
+    .step { margin: 18px 0; padding: 14px 16px; border: 1px solid #eee; border-radius: 12px; }
+    .step h3 { margin: 0 0 8px; }
+    textarea.code { width: 100%; height: 160px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+    input.wide { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 8px; font-family: inherit; }
+    .err { background: #fdecec; padding: 10px 12px; border-radius: 10px; margin: 12px 0; }
+    ol li { margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h2>Connect to the shared Google Sheet</h2>
+      {% if error %}<div class="err">❌ {{ error }}</div>{% endif %}
+
+      <div class="step">
+        <h3>Someone already set it up?</h3>
+        <p>Paste the <strong>connection link</strong> they sent you:</p>
+        <form method="post">
+          <input class="wide" name="connection_link" placeholder="https://script.google.com/macros/s/…/exec?key=…" required>
+          <p><button class="btn" type="submit">Connect</button></p>
+        </form>
+      </div>
+
+      <div class="step">
+        <h3>First time: set it up (once, by the Sheet's owner, about 3 minutes)</h3>
+        <ol>
+          <li>Open the Google Sheet. Make sure it is inside a Drive folder that is shared with everyone who will use the app.</li>
+          <li>In the Sheet, click <strong>Extensions → Apps Script</strong>.</li>
+          <li>Delete everything in the editor, then paste the code below (<button class="btn-small" type="button" onclick="copyScript()">Copy code</button>). Click 💾 <strong>Save</strong>.</li>
+          <li>Click <strong>Deploy → New deployment</strong>. Click ⚙️ next to "Select type" and choose <strong>Web app</strong>. Set
+            <strong>Execute as: Me</strong> and <strong>Who has access: Anyone</strong>. Click <strong>Deploy</strong>.</li>
+          <li>Google asks to <strong>Authorize access</strong>: choose your account. If it says
+            "Google hasn't verified this app", click <strong>Advanced → Go to … (unsafe)</strong>, then <strong>Allow</strong>.
+            (It's your own script, so that warning is expected.)</li>
+          <li>Copy the <strong>Web app URL</strong> (ends with <code>/exec</code>) and paste it here:</li>
+        </ol>
+        <textarea class="code" id="script" readonly>{{ script }}</textarea>
+        <form method="post" style="margin-top:12px;">
+          <input class="wide" name="web_app_url" placeholder="https://script.google.com/macros/s/…/exec" required>
+          <p><button class="btn" type="submit">Connect</button></p>
+        </form>
+        <p class="muted">The code contains a secret key made just for you. Only the app (with the connection link) can use the script.</p>
+      </div>
+    </div>
+  </div>
+  <script>
+    function copyScript(){
+      const t = document.getElementById('script');
+      t.select();
+      (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject())
+        .catch(() => document.execCommand('copy'));
+    }
+  </script>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

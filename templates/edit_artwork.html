@@ -93,6 +93,9 @@
       gap: 14px;
       margin-top: 28px;
     }
+    .conflict-box { background:#fff4e5; border:1px solid #f0b46a; border-radius:12px; padding:14px 16px; margin-bottom:18px; }
+    .conflict-box table { border-collapse:collapse; margin:8px 0; width:100%; }
+    .conflict-box th, .conflict-box td { text-align:left; padding:6px 8px; border-bottom:1px solid #f3d3a8; vertical-align:top; white-space:pre-wrap; }
   </style>
 </head>
 <body>
@@ -101,7 +104,26 @@
 
       <h2>Edit artwork</h2>
 
+      {% if conflicts %}
+        <div class="conflict-box">
+          <strong>⚠️ Someone else changed this artwork while you were editing.</strong>
+          <p>Nothing was saved yet. These fields were changed by both of you:</p>
+          <table>
+            <tr><th>Field</th><th>Was</th><th>Now in the sheet</th><th>Yours</th></tr>
+            {% for c in conflicts %}
+              <tr><td>{{ c.field }}</td><td>{{ c.was or '—' }}</td><td><strong>{{ c.theirs or '—' }}</strong></td><td><strong>{{ c.mine or '—' }}</strong></td></tr>
+            {% endfor %}
+          </table>
+          <p>The form below still shows <em>your</em> values.
+            <strong>Save changes</strong> again to keep yours, or
+            <a href="{{ url_for('artworks.edit_artwork', artwork_id=artwork.id) }}">discard your edits</a> to start from the latest version.</p>
+        </div>
+      {% endif %}
+
       <form method="post" enctype="multipart/form-data">
+        {# What this person loaded: used to detect changes made by others meanwhile #}
+        <input type="hidden" name="_base" value="{{ base_json }}">
+        <input type="hidden" name="_images" value="{{ artwork.images|join(',') }}">
 
         <div class="row">
           <label>Title *</label>
@@ -215,5 +237,6 @@
 
     </div>
   </div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

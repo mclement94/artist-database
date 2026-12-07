@@ -99,7 +99,7 @@
                   <div style="padding:10px 12px; border:1px solid #eee; border-radius:12px;">
                     <div><strong>{{ item.location }}</strong></div>
                     <div style="color:#666; font-size:13px;">
-                      {{ item.changed_at.strftime('%Y-%m-%d %H:%M') }}
+                      {{ item.changed_at.strftime('%Y-%m-%d %H:%M') if item.changed_at else '' }}{% if item.changed_by %} · {{ item.changed_by }}{% endif %}
                     </div>
                     {% if item.note %}
                       <div style="margin-top:6px;">{{ item.note }}</div>
@@ -115,35 +115,27 @@
           <div class="section">
             <div class="k" style="margin-bottom:10px;">Update location</div>
 
-            {% if token_error %}
-              <div class="msg err">{{ token_error }}</div>
-            {% endif %}
-
             {% if success %}
-              <div class="msg ok">Saved. You can close this page.</div>
+              <div class="msg ok">Saved.</div>
             {% endif %}
 
             {% if error %}
               <div class="msg err">{{ error }}</div>
             {% endif %}
 
-            {% if can_update %}
-              <form method="post" action="{{ url_for('box_page', artwork_id=artwork.id, token=token) }}">
-                <p>
-                  <label>New location</label><br>
-                  <input name="location" placeholder="e.g. Studio / Storage A / Gallery / Loan to …">
-                </p>
+            <form method="post" action="{{ url_for('box.box_page', artwork_id=artwork.id) }}">
+              <p>
+                <label>New location</label><br>
+                <input name="location" placeholder="e.g. Studio / Storage A / Gallery / Loan to …">
+              </p>
 
-                <p>
-                  <label>Note (optional)</label><br>
-                  <textarea name="note" rows="3" placeholder="e.g. packed, condition OK, shipped date..."></textarea>
-                </p>
+              <p>
+                <label>Note (optional)</label><br>
+                <textarea name="note" rows="3" placeholder="e.g. packed, condition OK, shipped date..."></textarea>
+              </p>
 
-                <button class="btn" type="submit">Save location</button>
-              </form>
-            {% else %}
-              <div class="empty">Scan the QR code on the box to enable location updates.</div>
-            {% endif %}
+              <button class="btn" type="submit">Save location</button>
+            </form>
           </div>
 
         </div>
@@ -152,5 +144,6 @@
       <a class="back" href="{{ url_for('artworks.artwork_detail', artwork_id=artwork.id) }}">← Back to artwork</a>
     </div>
   </div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

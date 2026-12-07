@@ -1,7 +1,8 @@
 flask
-flask-sqlalchemy
-reportlab
+waitress
+python-dotenv
+platformdirs
+requests
 qrcode[pil]
-itsdangerous
-gunicorn
 playwright
+pillow-heif

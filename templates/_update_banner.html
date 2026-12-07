@@ -1,0 +1,7 @@
+{% if update_available %}
+  <form method="post" action="{{ url_for('main.install_update') }}"
+        style="margin:0 0 14px; padding:10px 14px; border-radius:10px; background:#e8f4ff; display:flex; gap:12px; align-items:center; justify-content:space-between;">
+    <span>✨ A new version of the Artist Database is ready ({{ update_available[0] }}; you have {{ app_version }}).</span>
+    <button class="btn" type="submit">Install update</button>
+  </form>
+{% endif %}

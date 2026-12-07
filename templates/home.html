@@ -9,6 +9,7 @@
 </head>
 <body>
   <div class="wrap">
+    {% include "_update_banner.html" %}
     <div class="card">
       <h1>Miet Warlop</h1>
       <h2>Artwork Archive</h2>
@@ -18,10 +19,15 @@
         <a class="btn" href="{{ url_for('artworks.artwork_list') }}">View artworks</a>
         <a class="btn" href="{{ url_for('certificates.certificate_designer') }}">Certificate Designer</a>
         <a class="btn" href="{{ url_for('certificates.print_layout_designer') }}">Print Designer</a>
+        {% if sheet_url %}<a class="btn" href="{{ sheet_url }}" target="_blank">Open Google Sheet</a>{% endif %}
       </div>
 
-    
+      <p class="muted" style="margin-top:18px;">
+        Saving as <strong>{{ user }}</strong> (set <code>USER_NAME</code> in .env to change) ·
+        <a href="{{ url_for('main.connection') }}">Connect another computer</a>
+      </p>
     </div>
   </div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

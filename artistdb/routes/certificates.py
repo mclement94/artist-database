@@ -1,222 +1,82 @@
 # artistdb/routes/certificates.py
-"""
-Certificate routes:
-- Unlayer designer page
-- API to save/load template
-- Render merged HTML
-- Generate PDF
-"""
+"""Certificate + print designers (Unlayer), their templates, and the PDFs made from them."""
 
 import io
 import json
 
 from flask import Blueprint, Response, current_app, jsonify, render_template, request, send_file
-from markupsafe import escape as html_escape
 
-from ..extensions import db
-from ..models import Artwork
-from ..services.box import box_qr_values
-from ..services.certificates import (
-    get_or_create_unlayer_template,
-    get_or_create_unlayer_print_template,
-    merge_unlayer_html,
-    merge_unlayer_print_html,
-    pdf_from_html_with_playwright,
-    render_multiple_artworks_html,
-    render_print_layout_pages_html,
-    template_json_for_editor,
-    wrap_full_html,
-)
+from ..repository import TemplateConflict, get_repo
+from ..services import documents
 
 bp = Blueprint("certificates", __name__)
 
+
+def send_pdf(html: str, name: str):
+    return send_file(io.BytesIO(documents.pdf(html)), mimetype="application/pdf", download_name=name)
+
+
+def print_pdf(artworks, name: str):
+    """Artworks on the Print Designer layout (or the built-in default)."""
+    template = get_repo().get_template("print")["html"] or documents.DEFAULT_PRINT_TEMPLATE
+    return send_pdf(documents.pages(template, artworks, current_app.config["ARTIST_NAME"]), name)
+
+
+# ---------------------------------------------------------------- designer pages + template API
+
 @bp.route("/certificate-designer")
 def certificate_designer():
-    sample = Artwork.query.order_by(Artwork.created_at.desc()).first()
-    return render_template(
-        "certificate_designer.html",
-        sample=sample,
-        unlayer_project_id=current_app.config.get("UNLAYER_PROJECT_ID") or None,
-    )
-
-
-@bp.route("/api/certificate-template", methods=["GET"])
-def api_certificate_template_get():
-    tpl = get_or_create_unlayer_template()
-    design = template_json_for_editor(tpl)
-
-    return jsonify(
-        {
-            "id": tpl.id,
-            "design_json": design,
-            "updated_at": tpl.updated_at.isoformat() if tpl.updated_at else None,
-        }
-    )
-
-
-@bp.route("/api/certificate-template", methods=["POST"])
-def api_certificate_template_save():
-    tpl = get_or_create_unlayer_template()
-    payload = request.get_json(force=True, silent=False)
-
-    if not payload or "design_json" not in payload or "html" not in payload:
-        return "Missing design_json/html", 400
-
-    tpl.design_json = json.dumps(payload["design_json"])
-    tpl.html = payload["html"]
-    db.session.commit()
-    return jsonify({"ok": True})
-
-
-@bp.route("/artworks/<int:artwork_id>/certificate-render")
-def certificate_render(artwork_id):
-    artwork = Artwork.query.get_or_404(artwork_id)
-    tpl = get_or_create_unlayer_template()
-
-    if not tpl.html:
-        return Response(
-            "No Unlayer template saved yet. Go to /certificate-designer and click Save template.",
-            status=400,
-        )
-
-    merged = merge_unlayer_html(
-        tpl.html,
-        artwork,
-        artist_name=current_app.config["ARTIST_NAME"],
-        upload_folder=current_app.config["UPLOAD_FOLDER"],
-    )
-    return Response(wrap_full_html(merged), mimetype="text/html")
+    return render_template("certificate_designer.html", sample=get_repo().latest_artwork(),
+                           unlayer_project_id=current_app.config["UNLAYER_PROJECT_ID"])
 
 
 @bp.route("/print-layout-designer")
 def print_layout_designer():
-    sample = Artwork.query.order_by(Artwork.created_at.desc()).first()
-    return render_template(
-        "print_layout_designer.html",
-        sample=sample,
-        unlayer_project_id=current_app.config.get("UNLAYER_PROJECT_ID") or None,
-    )
+    return render_template("print_layout_designer.html", sample=get_repo().latest_artwork(),
+                           unlayer_project_id=current_app.config["UNLAYER_PROJECT_ID"])
 
 
-@bp.route("/api/print-template", methods=["GET"])
-def api_print_template_get():
-    tpl = get_or_create_unlayer_print_template()
-    design = template_json_for_editor(tpl)
-    return jsonify(
-        {
-            "id": tpl.id,
-            "design_json": design,
-            "updated_at": tpl.updated_at.isoformat() if tpl.updated_at else None,
-        }
-    )
+@bp.route("/api/<any(certificate, print):kind>-template", methods=["GET"])
+def template_get(kind):
+    tpl = get_repo().get_template(kind)
+    design = json.loads(tpl["design_json"]) if tpl["design_json"] else None
+    return jsonify({"design_json": design, "updated_at": tpl["updated_at"]})
 
 
-@bp.route("/api/print-template", methods=["POST"])
-def api_print_template_save():
-    tpl = get_or_create_unlayer_print_template()
-    payload = request.get_json(force=True, silent=False)
-
-    if not payload or "design_json" not in payload or "html" not in payload:
+@bp.route("/api/<any(certificate, print):kind>-template", methods=["POST"])
+def template_save(kind):
+    data = request.get_json(silent=True) or {}
+    if "design_json" not in data or "html" not in data:
         return "Missing design_json/html", 400
+    try:
+        updated_at = get_repo().save_template(kind, json.dumps(data["design_json"]), data["html"],
+                                              base_updated_at=data.get("base_updated_at"),
+                                              force=bool(data.get("force")))
+    except TemplateConflict as e:
+        return jsonify({"conflict": True, "updated_at": e.updated_at}), 409
+    return jsonify({"ok": True, "updated_at": updated_at})
 
-    tpl.design_json = json.dumps(payload["design_json"])
-    tpl.html = payload["html"]
-    db.session.commit()
-    return jsonify({"ok": True})
+
+# ---------------------------------------------------------------- PDFs
+
+@bp.route("/artworks/<artwork_id>/certificate")
+def certificate_pdf(artwork_id):
+    artwork = get_repo().get_artwork(artwork_id)
+    template = get_repo().get_template("certificate")["html"]
+    if not template:
+        return Response("No certificate template saved yet. Open the Certificate Designer and click Save.", 400)
+    return send_pdf(documents.pages(template, [artwork], current_app.config["ARTIST_NAME"]),
+                    f"certificate_{artwork_id}.pdf")
 
 
 @bp.route("/print-designer")
 def print_designer():
-    artworks = Artwork.query.order_by(Artwork.created_at.desc()).all()
-    return render_template("print_designer.html", artworks=artworks)
+    return render_template("print_designer.html", artworks=get_repo().list_artworks())
 
 
 @bp.route("/print-designer/pdf")
 def print_designer_pdf():
-    artwork_ids = [
-        int(value)
-        for value in request.args.getlist("ids")
-        if value.strip().isdigit()
-    ]
-
-    if not artwork_ids:
-        return Response("Select at least one artwork to print.", status=400)
-
-    artworks = Artwork.query.filter(Artwork.id.in_(artwork_ids)).order_by(Artwork.created_at.desc()).all()
+    artworks = get_repo().get_many(v.strip() for v in request.args.getlist("ids") if v.strip())
     if not artworks:
-        return Response("No artworks found for the selected IDs.", status=404)
-
-    tpl = get_or_create_unlayer_print_template()
-    try:
-        if tpl.html:
-            merged = render_print_layout_pages_html(
-                artworks,
-                template_html=tpl.html,
-                artist_name=current_app.config["ARTIST_NAME"],
-                upload_folder=current_app.config["UPLOAD_FOLDER"],
-                extra_values_for=lambda a: box_qr_values(current_app.config["SECRET_KEY"], a.id),
-            )
-        else:
-            merged = render_multiple_artworks_html(
-                artworks,
-                artist_name=current_app.config["ARTIST_NAME"],
-                upload_folder=current_app.config["UPLOAD_FOLDER"],
-            )
-
-        full_html = wrap_full_html(merged)
-        pdf_bytes = pdf_from_html_with_playwright(full_html)
-    except Exception as e:
-        current_app.logger.exception("Print designer PDF generation failed")
-        return Response(
-            "Print PDF generation failed. Check logs for the full traceback.\n\n"
-            f"Error: {html_escape(str(e))}\n",
-            mimetype="text/plain",
-            status=500,
-        )
-
-    return send_file(
-        io.BytesIO(pdf_bytes),
-        mimetype="application/pdf",
-        as_attachment=False,
-        download_name="artist-print-designer.pdf",
-    )
-
-
-# Keep both URLs (same as your original)
-@bp.route("/artworks/<int:artwork_id>/certificate")
-@bp.route("/artworks/<int:artwork_id>/certificate-print")
-def certificate_pdf(artwork_id):
-    artwork = Artwork.query.get_or_404(artwork_id)
-    tpl = get_or_create_unlayer_template()
-
-    if not tpl.html:
-        return Response(
-            "No Unlayer template saved yet. Go to /certificate-designer and click Save template.",
-            status=400,
-        )
-
-    try:
-        merged = merge_unlayer_html(
-            tpl.html,
-            artwork,
-            artist_name=current_app.config["ARTIST_NAME"],
-            upload_folder=current_app.config["UPLOAD_FOLDER"],
-        )
-        full_html = wrap_full_html(merged)
-        pdf_bytes = pdf_from_html_with_playwright(full_html)
-    except Exception as e:
-        current_app.logger.exception("Certificate PDF generation failed")
-        return Response(
-            "Certificate PDF generation failed.\n\n"
-            "Check logs for the full traceback.\n\n"
-            f"Error: {html_escape(str(e))}\n",
-            mimetype="text/plain",
-            status=500,
-        )
-
-    return send_file(
-        io.BytesIO(pdf_bytes),
-        mimetype="application/pdf",
-        as_attachment=False,
-        download_name=f"certificate_{artwork_id}.pdf",
-    )
+        return Response("Select at least one artwork to print.", 400)
+    return print_pdf(artworks, "artworks.pdf")

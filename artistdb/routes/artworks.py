@@ -1,240 +1,192 @@
 # artistdb/routes/artworks.py
 """
-Artwork CRUD + listing.
-Kept clean by calling services for uploads and "box" location.
+Artwork list / add / edit / delete / reorder / bulk update.
+All data access goes through the Repository (Google Sheet + Drive).
 """
 
 import json
-import os
-from flask import Blueprint, current_app, jsonify, redirect, render_template, request, send_from_directory, url_for
+from dataclasses import replace
 
-from ..extensions import db
-from ..models import Artwork, LocationLog
-from ..services.storage import allowed_ext, save_upload
-from ..services.box import current_location
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, send_file, url_for
+
+from ..repository import ConflictError, NotFound, get_repo
+from werkzeug.utils import secure_filename
+
+from ..services import images
 
 bp = Blueprint("artworks", __name__)
 
+STATUSES = ["working", "for_sale", "sold"]
+
+
+def _form_values() -> dict:
+    """The editable text fields from the add/edit form."""
+    f = request.form
+    status = (f.get("status") or "working").strip()
+    return {
+        "title": f.get("title", ""),
+        "year": f.get("year", ""),
+        "series": f.get("series", ""),
+        "medium": f.get("medium", ""),
+        "dimensions": f.get("dimensions", ""),
+        "description": f.get("description", ""),
+        "edition_type": f.get("edition_type", ""),
+        "edition_info": f.get("edition_info", ""),
+        "status": status,
+        "for_sale": "TRUE" if status == "for_sale" else "FALSE",
+        "price": f.get("price", ""),
+        "notes": f.get("notes", ""),
+    }
+
+
+def _uploaded_images():
+    """[(safe filename, bytes)] of the chosen photos, converted where needed (raises BadImage)."""
+    files = [f for f in request.files.getlist("images") if f and f.filename]
+    return [images.prepare(secure_filename(f.filename) or "image.jpg", f.read()) for f in files]
+
+
 @bp.route("/uploads/<path:filename>")
 def uploaded_file(filename):
-    """Serve uploaded images."""
-    return send_from_directory(current_app.config["UPLOAD_FOLDER"], filename)
+    """Serve an artwork image (from the local cache, downloaded from Drive if needed)."""
+    repo = get_repo()
+    try:
+        path = repo.image_path(filename)
+    except NotFound:
+        abort(404)
+    resp = send_file(path, mimetype=repo.image_mime(filename), max_age=86400)
+    return resp
 
 
 @bp.route("/artworks")
 def artwork_list():
     """List artworks with optional status filter (working / for_sale / sold)."""
+    repo = get_repo()
     status = (request.args.get("status") or "").strip().lower()
+    artworks = repo.list_artworks(status if status in STATUSES else None)
+    return render_template(
+        "artwork_list.html",
+        artworks=artworks,
+        status=status,
+        loaded_at=repo.loaded_at(),
+        rows_without_id=repo.rows_without_id(),
+        duplicate_ids=repo.duplicate_ids(),
+    )
 
-    q = Artwork.query.order_by(Artwork.sort_order.desc(), Artwork.created_at.desc())
-    if status in ["working", "for_sale", "sold"]:
-        q = q.filter(Artwork.status == status)
 
-    artworks = q.all()
-    return render_template("artwork_list.html", artworks=artworks, status=status)
-
-
-@bp.route("/artworks/<int:artwork_id>")
+@bp.route("/artworks/<artwork_id>")
 def artwork_detail(artwork_id):
-    artwork = Artwork.query.get_or_404(artwork_id)
-    latest = current_location(artwork.id)
-    return render_template("artwork_detail.html", artwork=artwork, latest=latest)
+    repo = get_repo()
+    artwork = repo.get_artwork(artwork_id)
+    return render_template("artwork_detail.html", artwork=artwork, latest=repo.current_location(artwork_id))
 
 
 @bp.route("/add-artwork", methods=["GET", "POST"])
 def add_artwork():
     if request.method == "POST":
-        images = [f for f in request.files.getlist("images") if f and f.filename]
-        if not images:
-            image = request.files.get("image")
-            if image and image.filename:
-                images = [image]
-
-        image_filenames = []
-        allowed = current_app.config["ALLOWED_ARTWORK_EXTENSIONS"]
-        for image in images:
-            if not allowed_ext(image.filename, allowed):
-                return "Only JPG/JPEG/PNG allowed", 400
-            image_filenames.append(save_upload(image, current_app.config["UPLOAD_FOLDER"]))
-
-        certificate_image_filename = image_filenames[0] if image_filenames else None
-
-        artwork = Artwork(
-            title=request.form["title"],
-            year=request.form.get("year"),
-            series=request.form.get("series"),
-            medium=request.form["medium"],
-            dimensions=request.form.get("dimensions"),
-            description=request.form.get("description"),
-            edition_type=request.form.get("edition_type"),
-            edition_info=request.form.get("edition_info"),
-            status=request.form.get("status", "working"),
-            for_sale=(request.form.get("for_sale") == "yes"),
-            price=request.form.get("price"),
-            notes=request.form.get("notes"),
-            image_filename=certificate_image_filename,
-            image_filenames=json.dumps(image_filenames) if image_filenames else None,
-            certificate_image_filename=certificate_image_filename,
-        )
-        db.session.add(artwork)
-        db.session.commit()
-        return redirect(url_for("artworks.artwork_detail", artwork_id=artwork.id))
+        repo = get_repo()
+        values = _form_values()
+        photos = _uploaded_images()
+        new_id = repo.new_artwork_id()
+        image_ids = [repo.upload_image(new_id, name, data) for name, data in photos]
+        values["images"] = ",".join(image_ids)
+        values["certificate_image"] = image_ids[0] if image_ids else ""
+        artwork_id = repo.create_artwork(values, artwork_id=new_id)
+        return redirect(url_for("artworks.artwork_detail", artwork_id=artwork_id))
 
     return render_template("add_artwork.html")
 
 
-@bp.route("/artworks/<int:artwork_id>/edit", methods=["GET", "POST"])
+@bp.route("/artworks/<artwork_id>/edit", methods=["GET", "POST"])
 def edit_artwork(artwork_id):
-    artwork = Artwork.query.get_or_404(artwork_id)
+    repo = get_repo()
+    artwork = repo.get_artwork(artwork_id)
 
-    if request.method == "POST":
-        artwork.title = request.form["title"]
-        artwork.year = request.form.get("year")
-        artwork.series = request.form.get("series")
-        artwork.medium = request.form["medium"]
-        artwork.dimensions = request.form.get("dimensions")
-        artwork.description = request.form.get("description")
-        artwork.edition_type = request.form.get("edition_type")
-        artwork.edition_info = request.form.get("edition_info")
-        artwork.status = request.form.get("status", "working")
-        artwork.for_sale = (request.form.get("for_sale") == "yes")
-        artwork.price = request.form.get("price")
-        artwork.notes = request.form.get("notes")
+    if request.method == "GET":
+        return render_template("edit_artwork.html", artwork=artwork,
+                               base_json=json.dumps(artwork.field_values()), conflicts=None)
 
-        existing_images = artwork.images
-        delete_filenames = request.form.getlist("delete_image_filenames")
-        if delete_filenames:
-            existing_images = [f for f in existing_images if f not in delete_filenames]
-            if artwork.certificate_image_filename in delete_filenames:
-                artwork.certificate_image_filename = None
-            for filename in delete_filenames:
-                try:
-                    path = os.path.join(current_app.config["UPLOAD_FOLDER"], filename)
-                    if os.path.isfile(path):
-                        os.remove(path)
-                except Exception:
-                    current_app.logger.exception("Failed to delete artwork image file %s", filename)
+    try:
+        base = json.loads(request.form.get("_base") or "{}")
+    except ValueError:
+        base = {}
 
-        new_files = [f for f in request.files.getlist("images") if f and f.filename]
-        if not new_files:
-            image = request.files.get("image")
-            if image and image.filename:
-                new_files = [image]
+    changes = _form_values()
 
-        allowed = current_app.config["ALLOWED_ARTWORK_EXTENSIONS"]
-        for image in new_files:
-            if not allowed_ext(image.filename, allowed):
-                return "Only JPG/JPEG/PNG allowed", 400
-            existing_images.append(save_upload(image, current_app.config["UPLOAD_FOLDER"]))
+    # Images: the list shown on the form, minus removed ones, plus new uploads
+    image_ids = [x for x in (request.form.get("_images") or "").split(",") if x]
+    removed = set(request.form.getlist("delete_image_filenames"))
+    image_ids = [x for x in image_ids if x not in removed]
+    for name, data in _uploaded_images():
+        image_ids.append(repo.upload_image(artwork_id, name, data))
+    chosen = request.form.get("certificate_image_filename")
+    cert = chosen if chosen in image_ids else (image_ids[0] if image_ids else "")
+    changes["images"] = ",".join(image_ids)
+    changes["certificate_image"] = cert
 
-        if existing_images:
-            artwork.images = existing_images
-        else:
-            artwork.images = None
+    try:
+        repo.update_artwork(artwork_id, changes, base=base)
+    except ConflictError as e:
+        # Show the person their own values again, with what changed meanwhile.
+        mine = replace(
+            artwork,
+            **{k: v for k, v in changes.items() if k in ("title", "year", "series", "medium", "dimensions",
+                                                     "description", "edition_type", "edition_info",
+                                                     "status", "price", "notes")},
+            images=image_ids,
+            certificate_image_filename=cert,
+        )
+        # Next save compares against the sheet as it is now -> it will overwrite.
+        current_base = {k: e.current.get(k, "") for k in base} or e.current
+        return render_template("edit_artwork.html", artwork=mine, base_json=json.dumps(current_base),
+                               conflicts=e.conflicts), 409
 
-        selected_certificate = request.form.get("certificate_image_filename")
-        if selected_certificate and selected_certificate in artwork.images:
-            artwork.certificate_image_filename = selected_certificate
-        elif not artwork.certificate_image_filename and artwork.images:
-            artwork.certificate_image_filename = artwork.images[0]
-
-        artwork.image_filename = artwork.certificate_image_filename or (artwork.images[0] if artwork.images else None)
-
-        db.session.commit()
-        return redirect(url_for("artworks.artwork_detail", artwork_id=artwork.id))
-
-    return render_template("edit_artwork.html", artwork=artwork)
+    for file_id in removed:
+        repo.trash_image(file_id)
+    return redirect(url_for("artworks.artwork_detail", artwork_id=artwork_id))
 
 
-@bp.route("/artworks/<int:artwork_id>/delete", methods=["POST"])
+@bp.route("/artworks/<artwork_id>/delete", methods=["POST"])
 def delete_artwork(artwork_id):
-    artwork = Artwork.query.get_or_404(artwork_id)
-
-    # delete related logs first (no cascade configured)
-    LocationLog.query.filter_by(artwork_id=artwork.id).delete()
-
-    # delete uploaded image files (optional)
-    for filename in artwork.images:
-        try:
-            path = os.path.join(current_app.config["UPLOAD_FOLDER"], filename)
-            if os.path.isfile(path):
-                os.remove(path)
-        except Exception:
-            current_app.logger.exception("Failed to delete image file for artwork %s", artwork.id)
-
-    db.session.delete(artwork)
-    db.session.commit()
+    """Soft delete: the row stays in the sheet, marked deleted=TRUE."""
+    get_repo().delete_artwork(artwork_id)
     return redirect(url_for("artworks.artwork_list"))
 
 
 @bp.route("/artworks/reorder", methods=["POST"])
 def reorder_artworks():
     """
-    Update the sort order of artworks via drag-and-drop.
-    Expects JSON: { artwork_ids: [id1, id2, id3, ...] }
+    Drag-and-drop. Expects JSON:
+      { artwork_id: "A7F3K2", above_id: "12" | null, below_id: "A9XY22" | null }
+    Only the moved artwork's sort_order cell is written.
     """
-    data = request.get_json()
-    if not data or not data.get("artwork_ids"):
-        return jsonify({"error": "Missing artwork_ids"}), 400
-
+    data = request.get_json(silent=True) or {}
+    if not data.get("artwork_id"):
+        return jsonify({"error": "Missing artwork_id"}), 400
     try:
-        artwork_ids = data["artwork_ids"]
-        # Assign sort_order based on position in the list (higher values = higher priority)
-        for index, artwork_id in enumerate(artwork_ids):
-            artwork = Artwork.query.get(artwork_id)
-            if artwork:
-                artwork.sort_order = len(artwork_ids) - index
-        db.session.commit()
-        return jsonify({"success": True}), 200
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        get_repo().move_artwork(str(data["artwork_id"]), data.get("above_id"), data.get("below_id"))
+    except NotFound:
+        return jsonify({"error": "Artwork not found"}), 404
+    return jsonify({"success": True}), 200
 
 
 @bp.route("/artworks/bulk-update", methods=["POST"])
 def bulk_update_artworks():
     """
     Bulk update multiple artworks with the same setting.
-    Expects JSON: { artwork_ids: [1, 2, 3], field: "status", value: "for_sale" }
-    For sold artworks: only colorcode can be changed.
+    Expects JSON: { artwork_ids: ["1", "A7F3K2"], field: "status", value: "for_sale" }
+    Sold artworks are skipped.
     """
-    data = request.get_json()
-    
-    if not data or not data.get("artwork_ids") or not data.get("field") or data.get("value") is None:
+    data = request.get_json(silent=True) or {}
+    if not data.get("artwork_ids") or not data.get("field") or data.get("value") is None:
         return jsonify({"error": "Missing artwork_ids, field, or value"}), 400
-    
-    artwork_ids = data["artwork_ids"]
-    field = data["field"]
-    value = data["value"]
-    
-    # Whitelist of allowed fields to update (prevent injection)
+
     allowed_fields = ["status", "for_sale", "price", "notes", "series", "year"]
-    
+    field = data["field"]
     if field not in allowed_fields:
         return jsonify({"error": f"Field '{field}' is not allowed for bulk update"}), 400
-    
-    try:
-        artworks = Artwork.query.filter(Artwork.id.in_(artwork_ids)).all()
-        
-        # Filter out sold artworks - they cannot be edited
-        sold_ids = [a.id for a in artworks if a.status == "sold"]
-        editable_artworks = [a for a in artworks if a.status != "sold"]
-        
-        for artwork in editable_artworks:
-            if field == "for_sale":
-                # Convert string to boolean
-                setattr(artwork, field, value in [True, "true", "True", "yes", "1"])
-            else:
-                setattr(artwork, field, value)
-        
-        db.session.commit()
-        
-        message = f"Updated {len(editable_artworks)} artwork(s)"
-        if sold_ids:
-            message += f". {len(sold_ids)} sold artwork(s) were skipped (cannot edit sold items)."
-        
-        return jsonify({"success": True, "message": message}), 200
-    
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+
+    updated, skipped = get_repo().bulk_update([str(i) for i in data["artwork_ids"]], field, str(data["value"]))
+    message = f"Updated {updated} artwork(s)"
+    if skipped:
+        message += f". {skipped} sold artwork(s) were skipped (cannot edit sold items)."
+    return jsonify({"success": True, "message": message}), 200

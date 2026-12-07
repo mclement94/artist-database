@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Connection link</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      {% if new %}<h2>✅ Connected to the Google Sheet</h2>{% else %}<h2>Connect another computer</h2>{% endif %}
+      <p>To use the app on another computer, install it there (see SETUP.md) and paste this <strong>connection link</strong> when it asks:</p>
+      <p><input id="link" style="width:100%; padding:10px; font-family:ui-monospace,Menlo,monospace; font-size:12px;" readonly value="{{ link }}">
+        <button class="btn-small" type="button" onclick="navigator.clipboard.writeText(document.getElementById('link').value)">Copy</button></p>
+      <p class="muted">⚠️ Treat it like a password: anyone with this link can read and change the artwork data. Send it privately
+        (direct message or email), never post it publicly. To stop old links from working, deploy a new script from the setup page.</p>
+      <p><a class="btn" href="{{ url_for('main.home') }}">Go to the app</a></p>
+    </div>
+  </div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

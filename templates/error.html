@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ title }}</title>
+  {% if reload_after %}<meta http-equiv="refresh" content="{{ reload_after }};url={{ url_for('main.home') }}">{% endif %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h2>{{ title }}</h2>
+      <p>{{ message }}</p>
+      <p>
+        <a class="btn" href="javascript:history.back()">← Back</a>
+        <a class="btn" href="{{ url_for('main.home') }}">Home</a>
+      </p>
+    </div>
+  </div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

@@ -32,7 +32,8 @@
 
           <div class="badges">
             <span class="badge">Artwork ID: {{ artwork.id }}</span>
-            <span class="badge">Created: {{ artwork.created_at.strftime('%Y-%m-%d') }}</span>
+            {% if artwork.created_at %}<span class="badge">Created: {{ artwork.created_at.strftime('%Y-%m-%d') }}</span>{% endif %}
+            {% if artwork.updated_at %}<span class="badge">Last changed: {{ artwork.updated_at }} UTC{% if artwork.updated_by %} by {{ artwork.updated_by }}{% endif %}</span>{% endif %}
           </div>
 
           {% if artwork.images|length > 1 %}
@@ -78,8 +79,8 @@
               {% if artwork.price %}
                 <div style="font-size:13px; color:#666; margin-top:4px;">
                   {% if artwork.exc_vat is not none %}
-                    <div>Price (exc. VAT): €{{ "{:,.2f}".format(artwork.exc_vat) }}</div>
-                    <div>Price (inc. VAT 6%): €{{ "{:,.2f}".format(artwork.inc_vat) }}</div>
+                    <div>Price (exc. VAT): {{ artwork.exc_vat|eur }}</div>
+                    <div>Price (inc. VAT 6%): {{ artwork.inc_vat|eur }}</div>
                   {% else %}
                     {{ artwork.price }}
                   {% endif %}
@@ -130,5 +131,6 @@
 
     </div>
   </div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>
