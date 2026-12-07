@@ -128,14 +128,47 @@ def test_reads_are_cached_and_refresh_reloads(repo, fakes):
     assert len(sheets.calls) == n + 1
 
 
-def test_cache_expires(repo, fakes):
+def _wait_for_background(repo):
+    for _ in range(200):
+        if not repo._refreshing:
+            return
+        time.sleep(0.01)
+
+
+def test_expired_cache_is_served_while_fresh_data_loads(repo, fakes):
     sheets, _ = fakes
+    aid = repo.create_artwork(values(title="Old"))
+    repo.list_artworks()
     repo.cache_seconds = 0.01
-    repo.list_artworks()
-    n = len(sheets.calls)
+    sheets.hand_edit(ARTWORKS, 2, "title", "New")  # someone edits the Sheet
     time.sleep(0.02)
+    assert repo.get_artwork(aid).title == "Old"      # no waiting: the cached copy...
+    _wait_for_background(repo)
+    repo.cache_seconds = 30
+    assert repo.get_artwork(aid).title == "New"      # ...and the fresh one right after
+
+
+def test_background_read_never_hides_my_own_save(repo, fakes):
+    sheets, _ = fakes
+    aid = repo.create_artwork(values(title="Old"))
     repo.list_artworks()
-    assert len(sheets.calls) == n + 1
+    stale = repo._read_snapshot()                    # a background read that started before the save
+    gen = repo._gen
+    repo.update_artwork(aid, {"title": "Mine"})
+    repo._store(stale, gen)                          # ...finishes after it: must be thrown away
+    assert repo.get_artwork(aid).title == "Mine"
+
+
+def test_second_start_needs_one_read(repo, fakes, tmp_path):
+    from artistdb.repository import Repository
+    sheets, drive = fakes
+    repo.create_artwork(values())
+    repo.list_artworks()                             # first start ever: full setup
+    sheets.calls.clear()
+    again = Repository(sheets, drive, image_cache_dir=str(tmp_path / "c2"), user_name="alice")
+    assert len(again.list_artworks()) == 1
+    assert sheets.calls == [("read_tabs", ("Artworks", "LocationLog", "_meta"))]
+    assert again.sheet_row_url(again.list_artworks()[0].id).startswith("https://docs.google.com/spreadsheets/d/")
 
 
 def test_hand_edits_in_sheet_show_up_after_refresh(repo, fakes):
@@ -386,3 +419,15 @@ def test_qr_form_shared_through_the_sheet(repo, fakes, tmp_path):
     repo.set_qr_form_url("https://docs.google.com/forms/d/e/F/viewform?entry.1=XXXX")
     other = Repository(sheets, drive, image_cache_dir=str(tmp_path / "c2"), user_name="bob")  # a colleague
     assert other.qr_form_url().endswith("entry.1=XXXX")
+
+
+def test_preload_fetches_pictures(repo, fakes, tmp_path):
+    import os
+    from artistdb.repository import Repository
+    sheets, drive = fakes
+    aid = repo.create_artwork(values())
+    fid = repo.upload_image(aid, "a.png", PNG)
+    repo.update_artwork(aid, {"images": fid})
+    colleague = Repository(sheets, drive, image_cache_dir=str(tmp_path / "new-mac"), user_name="bob")
+    colleague.preload()
+    assert os.path.isfile(str(tmp_path / "new-mac" / fid))

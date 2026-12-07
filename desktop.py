@@ -107,6 +107,16 @@ def _check_quietly():
     updater.available = updater.latest()
 
 
+def _preload():
+    """Fetch the Sheet while the window opens, so the artwork list is ready when you click it."""
+    from artistdb.repository import NotConfigured, get_repo
+    with app.app_context():
+        try:
+            get_repo().preload()
+        except NotConfigured:
+            pass  # first start: the setup page asks for the connection link
+
+
 def main():
     global window
     host, port = app.config["HOST"], app.config["PORT"]
@@ -120,6 +130,7 @@ def main():
         threading.Event().wait(0.05)
     _background(documents.ensure_chromium, "installing the PDF engine")
     _background(_check_quietly, "update check")
+    _background(_preload, "loading the Sheet")
 
     window = webview.create_window("Artist Database", url, js_api=Api(url),
                                    width=1280, height=860, min_size=(900, 600))

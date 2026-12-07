@@ -103,6 +103,11 @@ def _to_dicts(rows):
                      for i, r in enumerate(rows[1:], start=2)]
 
 
+# Recorded in _meta once the full setup has run; then a start needs only one read
+_SETUP_KEYS = ("sheet_id", "artworks_gid", "drive_folder_id", "images_folder_id", "templates_folder_id",
+               "trash_folder_id")
+
+
 def _form_columns(headers):
     """Column numbers of a QR form answers tab ({artwork, location, note, email}), or None if it isn't one."""
     find = lambda *words: next((i for i, h in enumerate(headers) if any(w in str(h).lower() for w in words)), None)
@@ -136,7 +141,10 @@ class Repository:
         self.sheet_id = sheet_id
         self._lock = threading.RLock()
         self._setup_done = False
+        self._first_data = None   # the read done by ensure_setup, reused as the first snapshot
         self._snapshot, self._snapshot_at = None, 0.0
+        self._gen = 0             # bumped by every write, so an older background read is thrown away
+        self._refreshing = False
         self._meta, self._gids = {}, {}
         self._templates = {}     # kind -> (time loaded, data)
         self._template_ids = {}  # kind -> (json file id, html file id)
@@ -144,10 +152,28 @@ class Repository:
     # ------------------------------------------------------------------ setup
 
     def ensure_setup(self):
-        """Create missing tabs, headers, ID protection and Drive folders. Safe to repeat."""
+        """
+        Make sure tabs, headers, ID protection and Drive folders exist. Safe to repeat.
+        Normally one read: everything checked before is recorded in _meta. Only a new or
+        damaged Sheet needs the full check (about 6 round trips to Google).
+        """
         with self._lock:
             if self._setup_done:
                 return
+            data = self.sheets.read_tabs([ARTWORKS, LOGS, META])
+            meta = {r[0]: r[1] for r in data[META][1:] if len(r) >= 2 and r[0]}
+            headers_ok = all(data[t] and set(fields) <= set(data[t][0])
+                             for t, fields in ((ARTWORKS, ARTWORK_FIELDS), (LOGS, LOG_FIELDS)))
+            if headers_ok and all(meta.get(k) for k in _SETUP_KEYS):
+                self._meta, self._first_data = meta, data
+                self.sheet_id = self.sheet_id or meta["sheet_id"]
+                self._gids = {ARTWORKS: int(meta["artworks_gid"])}
+                self._setup_done = True
+                return
+            self._full_setup()
+
+    def _full_setup(self):
+        with self._lock:
             self.sheet_id = self.sheet_id or self.sheets.info()["sheet_id"]
             self._gids = self.sheets.tabs()
             for title in (ARTWORKS, LOGS, META):
@@ -172,6 +198,9 @@ class Repository:
                 key = f"{sub.strip('_')}_folder_id"
                 if not self._meta.get(key):
                     self._set_meta(key, self.drive.find(sub, root, folder=True) or self.drive.create_folder(sub, root))
+            for key, value in (("sheet_id", self.sheet_id), ("artworks_gid", str(self._gids[ARTWORKS]))):
+                if self._meta.get(key) != value:
+                    self._set_meta(key, value)
             self._setup_done = True
 
     def _set_meta(self, key, value):
@@ -197,29 +226,68 @@ class Repository:
             self._templates.clear()
 
     def _invalidate(self):
+        """After our own writes (and Refresh): the next read waits for fresh data."""
         self._snapshot = None
+        self._gen += 1
 
     def _load(self):
+        """
+        The cached Sheet. Older than cache_seconds? Pages still get the cached copy right
+        away while a fresh one loads in the background; only the very first load (and the
+        one after a save or Refresh) waits.
+        """
         with self._lock:
-            if self._snapshot and time.time() - self._snapshot_at < self.cache_seconds:
+            if self._snapshot:
+                if time.time() - self._snapshot_at >= self.cache_seconds and not self._refreshing:
+                    self._refreshing = True
+                    threading.Thread(target=self._reload_in_background, args=(self._gen,), daemon=True).start()
                 return self._snapshot
-            self.ensure_setup()
+            gen = self._gen
+            snap = self._read_snapshot()
+            self._store(snap, gen)
+            return snap
+
+    def _reload_in_background(self, gen):
+        try:
+            snap = self._read_snapshot()
+            with self._lock:
+                self._store(snap, gen)
+        except Exception:
+            pass  # keep the cached copy; the next page view tries again
+        finally:
+            self._refreshing = False
+
+    def _store(self, snap, gen):
+        if gen == self._gen:  # nothing was written meanwhile
+            self._snapshot, self._snapshot_at = snap, time.time()
+
+    def preload(self):
+        """Load the Sheet and fetch missing pictures before anyone asks (called when the app starts)."""
+        for artwork in self.list_artworks():
+            for file_id in artwork.images:
+                try:
+                    self.image_path(file_id)  # downloads once, then it's on this computer
+                except Exception:
+                    pass
+
+    def _read_snapshot(self) -> dict:
+        self.ensure_setup()
+        data, self._first_data = self._first_data, None
+        if not data:
             data = self.sheets.read_tabs([ARTWORKS, LOGS, META])
-            self._meta.update({r[0]: r[1] for r in data[META][1:] if len(r) >= 2 and r[0]})
-            if self._adopt_rows(_to_dicts(data[ARTWORKS])):
-                data[ARTWORKS] = self.sheets.read_tabs([ARTWORKS])[ARTWORKS]
-            art_rows, log_rows = _to_dicts(data[ARTWORKS])[1], _to_dicts(data[LOGS])[1]
-            ids = [d.get("id", "").strip() for _, d in art_rows]
-            self._snapshot = {
-                "artworks": {a.id: a for a in (Artwork.from_row(d, row=i) for i, d in art_rows) if a.id},
-                "rows_without_id": sum(1 for _, d in art_rows if not d.get("id", "").strip() and any(d.values())),
-                "duplicate_ids": sorted({i for i in ids if i and ids.count(i) > 1}),
-                "logs": [LocationLog.from_row(d) for _, d in log_rows if d.get("artwork_id", "").strip()],
-                "form_logs": None,  # read on first use (only the box and detail pages need them)
-                "loaded_at": now_str(),
-            }
-            self._snapshot_at = time.time()
-            return self._snapshot
+        self._meta.update({r[0]: r[1] for r in data[META][1:] if len(r) >= 2 and r[0]})
+        if self._adopt_rows(_to_dicts(data[ARTWORKS])):
+            data[ARTWORKS] = self.sheets.read_tabs([ARTWORKS])[ARTWORKS]
+        art_rows, log_rows = _to_dicts(data[ARTWORKS])[1], _to_dicts(data[LOGS])[1]
+        ids = [d.get("id", "").strip() for _, d in art_rows]
+        return {
+            "artworks": {a.id: a for a in (Artwork.from_row(d, row=i) for i, d in art_rows) if a.id},
+            "rows_without_id": sum(1 for _, d in art_rows if not d.get("id", "").strip() and any(d.values())),
+            "duplicate_ids": sorted({i for i in ids if i and ids.count(i) > 1}),
+            "logs": [LocationLog.from_row(d) for _, d in log_rows if d.get("artwork_id", "").strip()],
+            "form_logs": None,  # read on first use (only the box and detail pages need them)
+            "loaded_at": now_str(),
+        }
 
     def list_artworks(self, status: str = None) -> list:
         arts = [a for a in self._load()["artworks"].values() if not a.deleted and (not status or a.status == status)]
