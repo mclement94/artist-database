@@ -1,19 +1,11 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Print Designer</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-  <div class="wrap">
-    <div class="card">
+{% extends "base.html" %}
+{% block title %}Print Designer{% endblock %}
+{% block content %}
       <h1>Print Designer</h1>
       <p>Choose artworks to generate a full-A4 print-ready PDF using the saved page layout from the Print Layout Designer.</p>
 
       {% if artworks %}
-        <form id="print-form" action="{{ url_for('certificates.print_designer_pdf') }}" method="get">
+        <form id="print-form" action="{{ url_for('main.print_designer_pdf') }}" method="get">
           <div class="grid artwork-picker-grid">
             {% for artwork in artworks %}
               <label class="picker-card">
@@ -34,8 +26,4 @@
       {% endif %}
 
       <p><a class="btn" href="{{ url_for('main.home') }}">Back to home</a></p>
-    </div>
-  </div>
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
-</body>
-</html>
+{% endblock %}

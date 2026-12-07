@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 from ..models import ARTWORK_FIELDS, EDITABLE_FIELDS, LOG_FIELDS, TIME_FORMAT, Artwork, LocationLog, parse_time, truthy
+from ..services import images
 from .backends import StorageError, WriteConflict
 
 ARTWORKS, LOGS, META = "Artworks", "LocationLog", "_meta"
@@ -91,23 +92,6 @@ def _new_id(taken) -> str:
             return new
 
 
-def _shrink(src: str, dst: str, max_side: int):
-    """Smaller copy for PDFs (the original stays as it is in Drive)."""
-    from PIL import Image
-    img = Image.open(src)
-    if max(img.size) <= max_side:
-        with open(src, "rb") as f, open(dst + ".part", "wb") as out:
-            out.write(f.read())
-    else:
-        keep_png = img.format == "PNG"
-        img.thumbnail((max_side, max_side))
-        if keep_png:
-            img.save(dst + ".part", "PNG")
-        else:
-            img.convert("RGB").save(dst + ".part", "JPEG", quality=88)
-    os.replace(dst + ".part", dst)
-
-
 def _mime(data: bytes) -> str:
     return "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
 
@@ -132,6 +116,47 @@ def _form_columns(headers):
     cols = {"artwork": find("artwork", "kunstwerk"), "location": find("location", "locatie", "where", "waar"),
             "note": find("note", "notitie", "opmerking"), "email": find("mail")}
     return cols if cols["artwork"] is not None and cols["location"] is not None else None
+
+
+class _Cached:
+    """
+    A value made by load(). Older than seconds()? It's still returned right away while a
+    fresh copy loads in the background. clear() (after our own writes, or Refresh) makes
+    the next get() wait for fresh data, and throws away any background load started before.
+    """
+
+    def __init__(self, load, seconds):
+        self.load, self.seconds = load, seconds
+        self.value, self.at, self.gen, self.busy = None, 0.0, 0, False
+        self.lock = threading.Lock()
+
+    def get(self):
+        if self.value is None:
+            with self.lock:  # only one first load at a time
+                if self.value is None:
+                    gen, value = self.gen, self.load()
+                    self.set(value, gen)
+                    return value
+        value = self.value
+        if time.time() - self.at >= self.seconds() and not self.busy:
+            self.busy = True
+            threading.Thread(target=self._refresh, args=(self.gen,), daemon=True).start()
+        return value
+
+    def _refresh(self, gen):
+        try:
+            self.set(self.load(), gen)
+        except Exception:
+            pass  # keep the old copy; the next get() tries again
+        finally:
+            self.busy = False
+
+    def set(self, value, gen=None):
+        if gen is None or gen == self.gen:
+            self.value, self.at = value, time.time()
+
+    def clear(self):
+        self.value, self.gen = None, self.gen + 1
 
 
 def _retry_if_sheet_changed(method):
@@ -160,13 +185,10 @@ class Repository:
         self._lock = threading.RLock()
         self._setup_done = False
         self._first_data = None   # the read done by ensure_setup, reused as the first snapshot
-        self._snapshot, self._snapshot_at = None, 0.0
-        self._gen = 0             # bumped by every write, so an older background read is thrown away
-        self._refreshing = False
         self._meta, self._gids = {}, {}
-        self._templates = {}     # kind -> (time loaded, data)
-        self._templates_loading = set()
-        self._template_lock = threading.Lock()
+        self._sheet = _Cached(self._read_snapshot, lambda: self.cache_seconds)
+        self._templates = {kind: _Cached(lambda kind=kind: self._download_template(kind), lambda: self.cache_seconds)
+                           for kind in ("certificate", "print")}
         self._template_ids = {}  # kind -> (json file id, html file id)
 
     # ------------------------------------------------------------------ setup
@@ -241,45 +263,16 @@ class Repository:
 
     def refresh(self):
         """The Refresh button: forget everything cached."""
-        with self._lock:
-            self._invalidate()
-            self._templates.clear()
+        self._invalidate()
+        for cache in self._templates.values():
+            cache.clear()
 
     def _invalidate(self):
         """After our own writes (and Refresh): the next read waits for fresh data."""
-        self._snapshot = None
-        self._gen += 1
+        self._sheet.clear()
 
     def _load(self):
-        """
-        The cached Sheet. Older than cache_seconds? Pages still get the cached copy right
-        away while a fresh one loads in the background; only the very first load (and the
-        one after a save or Refresh) waits.
-        """
-        with self._lock:
-            if self._snapshot:
-                if time.time() - self._snapshot_at >= self.cache_seconds and not self._refreshing:
-                    self._refreshing = True
-                    threading.Thread(target=self._reload_in_background, args=(self._gen,), daemon=True).start()
-                return self._snapshot
-            gen = self._gen
-            snap = self._read_snapshot()
-            self._store(snap, gen)
-            return snap
-
-    def _reload_in_background(self, gen):
-        try:
-            snap = self._read_snapshot()
-            with self._lock:
-                self._store(snap, gen)
-        except Exception:
-            pass  # keep the cached copy; the next page view tries again
-        finally:
-            self._refreshing = False
-
-    def _store(self, snap, gen):
-        if gen == self._gen:  # nothing was written meanwhile
-            self._snapshot, self._snapshot_at = snap, time.time()
+        return self._sheet.get()
 
     def preload(self):
         """The Sheet, before anyone asks (the app shows a loading screen meanwhile)."""
@@ -562,35 +555,22 @@ class Repository:
 
     @_retry_if_sheet_changed
     def move_artwork(self, artwork_id, above_id=None, below_id=None) -> int:
-        """
-        Drag and drop: put the artwork between above_id and below_id (as shown,
-        highest sort_order first). Writes one cell, unless the neighbours share
-        a sort_order: then the whole order column is renumbered.
-        """
+        """Drag and drop: put the artwork between above_id and below_id (as shown), renumbering the order."""
         with self._lock:
-            fresh = self._fresh()
-            headers, rows = fresh
-            live = [(i, d) for i, d in rows if d.get("id", "").strip() and not truthy(d.get("deleted"))]
-            order = {d["id"].strip(): _num(d.get("sort_order")) for _, d in live}
-            hi, lo = order.get(str(above_id)), order.get(str(below_id))
-            if hi is None and lo is None:
-                return 0
-            new = lo + 1 if hi is None else hi - 1 if lo is None else (hi + lo) / 2
-            if (hi is None or new < hi) and (lo is None or new > lo):
-                row, current = self._find_row(artwork_id, fresh)
-                expect = self._expect(headers, row, current)
-                for nid in filter(None, (above_id, below_id)):
-                    expect += self._expect(headers, *self._find_row(nid, fresh), "sort_order")
-                cells = [self._cell(headers, row, "sort_order", _fmt_num(new))]
-            else:
-                ids = [d["id"].strip() for _, d in sorted(live, key=lambda x: _num(x[1].get("sort_order")), reverse=True)]
-                ids.remove(str(artwork_id))
-                pos = ids.index(str(above_id)) + 1 if above_id in ids else ids.index(str(below_id)) if below_id in ids else 0
-                ids.insert(pos, str(artwork_id))
-                row_of = {d["id"].strip(): (i, d) for i, d in live}
-                cells = [self._cell(headers, row_of[a][0], "sort_order", str(len(ids) - k)) for k, a in enumerate(ids)]
-                expect = [e for i, d in live for e in self._expect(headers, i, d, "sort_order")]
-            self.sheets.write_cells(ARTWORKS, cells, expect=expect)
+            headers, rows = self._fresh()
+            live = sorted(((i, d) for i, d in rows if d.get("id", "").strip() and not truthy(d.get("deleted"))),
+                          key=lambda x: _num(x[1].get("sort_order")), reverse=True)
+            ids = [d["id"].strip() for _, d in live]
+            if str(artwork_id) not in ids:
+                raise NotFound(artwork_id)
+            ids.remove(str(artwork_id))
+            pos = (ids.index(str(above_id)) + 1 if str(above_id) in ids
+                   else ids.index(str(below_id)) if str(below_id) in ids else 0)
+            ids.insert(pos, str(artwork_id))
+            row_of = {d["id"].strip(): i for i, d in live}
+            cells = [self._cell(headers, row_of[a], "sort_order", str(len(ids) - k)) for k, a in enumerate(ids)]
+            self.sheets.write_cells(ARTWORKS, cells,
+                                    expect=[e for i, d in live for e in self._expect(headers, i, d, "sort_order")])
             self._invalidate()
             return len(cells)
 
@@ -627,16 +607,16 @@ class Repository:
             os.replace(path + ".part", path)
         return path
 
-    def image_mime(self, file_id: str) -> str:
-        with open(self.image_path(file_id), "rb") as f:
-            return _mime(f.read(8))
-
     def image_sized(self, file_id: str, max_side: int) -> str:
         """Local copy of the picture at most max_side pixels wide/high (made once, then kept)."""
         path = self.image_path(file_id)
         small = f"{path}.{max_side}"
         if not os.path.isfile(small):
-            _shrink(path, small, max_side)
+            with open(path, "rb") as f:
+                data = images.resize(f.read(), max_side)[0]
+            with open(small + ".part", "wb") as f:
+                f.write(data)
+            os.replace(small + ".part", small)
         return small
 
     def image_data_uri(self, file_id: str, max_side: int = 2000) -> str:
@@ -680,26 +660,8 @@ class Repository:
             self._set_meta(f"{kind}_template_files", ",".join(ids))
 
     def get_template(self, kind: str) -> dict:
-        """
-        {design_json, html, updated_at}, all None if nothing saved yet.
-        Like the Sheet: an older copy is used right away while a fresh one loads in the background.
-        """
-        with self._lock:
-            hit = self._templates.get(kind)
-            if hit:
-                if time.time() - hit[0] >= self.cache_seconds and kind not in self._templates_loading:
-                    self._templates_loading.add(kind)
-                    threading.Thread(target=self._reload_template, args=(kind,), daemon=True).start()
-                return hit[1]
-        # First time: download, without holding up the rest of the app (artwork list, ...)
-        with self._template_lock:
-            hit = self._templates.get(kind)
-            if hit:
-                return hit[1]
-            out = self._download_template(kind)
-            with self._lock:
-                self._templates[kind] = (time.time(), out)
-            return out
+        """{design_json, html, updated_at}, all None if nothing saved yet (cached like the Sheet)."""
+        return self._templates[kind].get()
 
     def _download_template(self, kind: str, retry: bool = True) -> dict:
         json_id, html_id = self._template_files(kind)
@@ -716,18 +678,6 @@ class Repository:
             self._template_ids.pop(kind, None)
             self._meta.pop(f"{kind}_template_files", None)
             return self._download_template(kind, retry=False)
-
-    def _reload_template(self, kind: str):
-        try:
-            before = self._templates.get(kind)
-            out = self._download_template(kind)
-            with self._lock:
-                if self._templates.get(kind) is before:  # not saved by us meanwhile
-                    self._templates[kind] = (time.time(), out)
-        except Exception:
-            pass
-        finally:
-            self._templates_loading.discard(kind)
 
     def save_template(self, kind: str, design_json: str, html: str, base_updated_at: str = None,
                       force: bool = False) -> str:
@@ -748,5 +698,6 @@ class Repository:
                 html_id = self.drive.upload(f"{kind}.html", html.encode(), "text/html", folder)
             self._remember_template_files(kind, (json_id, html_id))
             updated_at = self.drive.modified_time(json_id)
-            self._templates[kind] = (time.time(), {"design_json": design_json, "html": html, "updated_at": updated_at})
+            self._templates[kind].clear()
+            self._templates[kind].set({"design_json": design_json, "html": html, "updated_at": updated_at})
             return updated_at

@@ -1,5 +1,5 @@
 # artistdb/services/images.py
-"""Accept any photo people throw at it (iPhone HEIC, WebP, huge camera files) and store a sane JPG/PNG."""
+"""Pictures: accept any photo (iPhone HEIC, WebP, huge camera files) and make smaller copies."""
 
 import io
 import os
@@ -12,7 +12,7 @@ try:  # iPhone photos
 except ImportError:
     pass
 
-MAX_SIDE = 4000           # pixels; plenty for certificates and prints
+MAX_SIDE = 4000           # pixels: what we store (plenty for certificates and prints)
 MAX_BYTES = 8 * 1024 * 1024
 
 
@@ -20,24 +20,28 @@ class BadImage(ValueError):
     pass
 
 
-def prepare(filename: str, data: bytes):
-    """-> (filename, bytes). JPG/PNG that are small enough pass through untouched."""
-    try:
-        img = Image.open(io.BytesIO(data))
-        img.load()
-    except (UnidentifiedImageError, OSError):
-        raise BadImage(f"“{filename}” is not a picture the app can read. Use a JPG, PNG or iPhone photo.")
-    if img.format in ("JPEG", "PNG") and max(img.size) <= MAX_SIDE and len(data) <= MAX_BYTES:
-        return filename, data
-
+def resize(data: bytes, max_side: int):
+    """-> (bytes, ".jpg"/".png") at most max_side pixels. Small JPG/PNG files come back untouched."""
+    img = Image.open(io.BytesIO(data))
+    if img.format in ("JPEG", "PNG") and max(img.size) <= max_side and len(data) <= MAX_BYTES:
+        return data, ".png" if img.format == "PNG" else ".jpg"
     keep_png = img.format == "PNG" or img.mode in ("RGBA", "LA") or "transparency" in img.info
     img = ImageOps.exif_transpose(img)  # phone photos: keep them the right way up
-    img.thumbnail((MAX_SIDE, MAX_SIDE))
+    img.thumbnail((max_side, max_side))
     out = io.BytesIO()
     if keep_png:
         img.save(out, "PNG", optimize=True)
-        ext = ".png"
     else:
         img.convert("RGB").save(out, "JPEG", quality=90)
-        ext = ".jpg"
-    return os.path.splitext(filename)[0] + ext, out.getvalue()
+    return out.getvalue(), ".png" if keep_png else ".jpg"
+
+
+def prepare(filename: str, data: bytes):
+    """An uploaded file -> (filename, bytes) ready to store, or BadImage if it isn't a picture."""
+    try:
+        Image.open(io.BytesIO(data)).load()
+        data, ext = resize(data, MAX_SIDE)
+    except (UnidentifiedImageError, OSError):
+        raise BadImage(f"“{filename}” is not a picture the app can read. Use a JPG, PNG or iPhone photo.")
+    name, old_ext = os.path.splitext(filename)
+    return (filename if old_ext.lower() in (ext, ".jpeg") else name + ext), data

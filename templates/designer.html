@@ -1,12 +1,6 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Certificate Designer</title>
-
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block head %}
   <style>
     .topbar{
       display:flex; gap:10px; justify-content:space-between; align-items:center;
@@ -27,24 +21,24 @@
   </style>
 
   <script src="https://editor.unlayer.com/embed.js"></script>
-</head>
-<body>
+{% endblock %}
+{% block body %}
 
   <div class="topbar">
     <div class="left">
-      <strong>Certificate Designer</strong>
+      <strong>{{ title }}</strong>
       <span class="status" id="status">Loading…</span>
-      <span class="hint">Tip: set image URL to <code>[[artwork_image_url]]</code></span>
+      <span class="hint">Tip: for pictures, add an image block with URL <code>%%artwork_image_url%%</code> (or <code>%%artwork_image_url_1%%</code> … <code>_5</code>); for the box QR code, <code>%%qr_code_url%%</code>.</span>
     </div>
 
     <div class="right">
       <a class="btn-small" href="{{ url_for('main.home') }}">Home</a>
       <button class="btn-small" id="btnReload" type="button">Reload saved</button>
-      <button class="btn-small primary" id="btnSave" type="button">Save template</button>
+      <button class="btn-small primary" id="btnSave" type="button">Save design</button>
 
       {% if sample %}
         <a class="btn-small" target="_blank"
-           href="{{ url_for('certificates.certificate_pdf', artwork_id=sample.id) }}">Preview PDF (latest artwork)</a>
+           href="{{ preview_url }}">Preview PDF (latest artwork)</a>
       {% endif %}
     </div>
   </div>
@@ -57,7 +51,6 @@
     const STATUS = document.getElementById('status');
     const setStatus = (msg) => { STATUS.textContent = msg; };
 
-    // Merge tags (use [[...]] — server replaces them when rendering the certificate)
     const MERGE_TAGS = [
       { name: "Artist name", value: "%%artist_name%%" },
       { name: "Artwork title", value: "%%artwork_title%%" },
@@ -66,14 +59,25 @@
       { name: "Dimensions", value: "%%dimensions%%" },
       { name: "Edition", value: "%%edition_info%%" },
       { name: "Artwork ID", value: "%%artwork_id%%" },
+      { name: "Image URL", value: "%%artwork_image_url%%" },
+      { name: "Image 1 URL", value: "%%artwork_image_url_1%%" },
+      { name: "Image 2 URL", value: "%%artwork_image_url_2%%" },
+      { name: "Image 3 URL", value: "%%artwork_image_url_3%%" },
+      { name: "Image 4 URL", value: "%%artwork_image_url_4%%" },
+      { name: "Image 5 URL", value: "%%artwork_image_url_5%%" },
+      { name: "Series", value: "%%series%%" },
+      { name: "Status", value: "%%status%%" },
+      { name: "Price", value: "%%price%%" },
+      { name: "Notes", value: "%%notes%%" },
+      { name: "Description", value: "%%description%%" },
+      { name: "QR code (image URL)", value: "%%qr_code_url%%" },
+      { name: "Box page link", value: "%%box_url%%" },
       { name: "Certificate date", value: "%%certificate_date%%" },
-      { name: "Signature line", value: "%%signature_line%%" },
-      { name: "Artwork image URL", value: "%%artwork_image_url%%" }
+      { name: "Signature line", value: "%%signature_line%%" }
     ];
 
-
     async function apiGetTemplate(){
-      const res = await fetch("/api/certificate-template", { cache: "no-store" });
+      const res = await fetch("/api/{{ kind }}-template", { cache: "no-store" });
       if(!res.ok) throw new Error("Failed to load template");
       return await res.json();
     }
@@ -83,7 +87,7 @@
     let loadedUpdatedAt = null;
 
     async function apiSaveTemplate(payload){
-      const res = await fetch("/api/certificate-template", {
+      const res = await fetch("/api/{{ kind }}-template", {
         method: "POST",
         headers: { "Content-Type":"application/json" },
         body: JSON.stringify(payload)
@@ -107,9 +111,6 @@
         unlayer.loadDesign(data.design_json);
         return;
       }
-
-      // If nothing saved, start with a blank canvas (reliable).
-      // Create your COA once, include tags, Save. From then on it loads automatically.
       unlayer.loadDesign({
         body: { rows: [], values: { backgroundColor: "#ffffff", contentWidth: "800px" } }
       });
@@ -127,7 +128,7 @@
           }catch(e){
             if(!e.conflict) throw e;
             const overwrite = confirm(
-              "Someone else saved this template after you opened it.\n\n" +
+              "Someone else saved this design after you opened it.\n\n" +
               "OK = overwrite it with your version\n" +
               "Cancel = keep theirs (then click 'Reload saved' to see it)"
             );
@@ -146,8 +147,6 @@
 
     function initEditor(){
       const projectId = {{ (unlayer_project_id if unlayer_project_id else "null") | safe }};
-
-      // COA restrictions: keep only what you need
       const opts = {
         id: "editor",
         displayMode: "web",
@@ -155,9 +154,7 @@
           heading: { enabled: true },
           text: { enabled: true },
           divider: { enabled: true },
-          image: { enabled: true, usageLimit: 2 }, // e.g. artwork + logo
-
-          // Disable non-COA blocks
+          image: { enabled: true, usageLimit: 8 },  // room for artwork images + QR code
           button: { enabled: false },
           social: { enabled: false },
           video: { enabled: false },
@@ -169,18 +166,17 @@
       };
 
       if (projectId) opts.projectId = projectId;
-
       unlayer.init(opts);
 
       unlayer.addEventListener("editor:ready", async function(){
         try{
           unlayer.setMergeTags(MERGE_TAGS);
-          setStatus("Loading saved template…");
+          setStatus("Loading saved design…");
           await loadSavedIntoEditor();
           setStatus("Ready");
         }catch(e){
           console.error(e);
-          setStatus("Ready (no saved template yet)");
+          setStatus("Ready (no saved design yet)");
         }
       });
     }
@@ -199,6 +195,4 @@
 
     initEditor();
   </script>
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
-</body>
-</html>
+{% endblock %}

@@ -1,14 +1,6 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>QR codes on box labels</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-  <div class="wrap">
-    <div class="card">
+{% extends "base.html" %}
+{% block title %}QR codes on box labels{% endblock %}
+{% block content %}
       <h2>QR codes on box labels</h2>
 
       {% if saved %}<p style="padding:10px 12px; border-radius:10px; background:#e9f7ef;">✅ Saved. New box labels use it, on every computer.</p>{% endif %}
@@ -54,8 +46,4 @@
 
       <p class="muted">Labels that are already printed keep pointing where they did. Print new labels to use the form.</p>
       <p><a class="btn" href="{{ url_for('main.home') }}">← Home</a></p>
-    </div>
-  </div>
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
-</body>
-</html>
+{% endblock %}

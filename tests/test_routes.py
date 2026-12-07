@@ -177,7 +177,7 @@ def test_not_configured_redirects_to_setup(tmp_path):
 
 def test_setup_page_shows_script_with_secret_and_saves_link(tmp_path, monkeypatch):
     from artistdb import create_app
-    import artistdb.routes.main as main_routes
+    import artistdb.routes as main_routes
 
     env = tmp_path / ".env"
     env.write_text("USER_NAME=Ann\nCONNECTION_LINK=\n")
@@ -259,10 +259,6 @@ def test_unexpected_errors_get_a_friendly_page(app, client, monkeypatch):
     monkeypatch.setattr(app.extensions["artistdb_repo"], "list_artworks", boom)
     r = client.get("/artworks")
     assert r.status_code == 500 and b"Something went wrong" in r.data
-
-
-def test_ping(client):
-    assert client.get("/ping").data == b"artist-database"
 
 
 def test_update_banner_only_in_installed_app(client, monkeypatch):

@@ -104,51 +104,6 @@ a {
   font-size: 14px;
 }
 
-/* --------------------------------------------------
-   Artwork list
--------------------------------------------------- */
-
-.artwork-list {
-  margin-top: 20px;
-}
-
-.artwork-item {
-  display: grid;
-  grid-template-columns: 140px 1fr;
-  gap: 18px;
-  padding: 14px;
-  transition: background 0.15s ease;
-}
-
-.artwork-item + .artwork-item {
-  border-top: 1px solid #eee;
-}
-
-.artwork-item.clickable {
-  cursor: pointer;
-}
-
-.artwork-item.clickable:hover {
-  background: #f3f3f3;
-}
-
-.artwork-thumb {
-  width: 140px;
-  height: 100px;
-  background: #eaeaea;
-  overflow: hidden;
-}
-
-.artwork-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.artwork-meta strong {
-  font-size: 16px;
-}
-
 .textlist {
   margin-left: 50px;
 }
@@ -164,7 +119,6 @@ a {
 
   .btn,
   .back,
-  .no-print,
   .btn-delete {
     display: none !important;
   }
@@ -172,10 +126,6 @@ a {
   .card {
     box-shadow: none;
     padding: 0;
-  }
-
-  .artwork-item {
-    page-break-inside: avoid;
   }
 }
 

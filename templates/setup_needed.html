@@ -1,10 +1,6 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Connect to the Google Sheet</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{% extends "base.html" %}
+{% block title %}Connect to the Google Sheet{% endblock %}
+{% block head %}
   <style>
     .step { margin: 18px 0; padding: 14px 16px; border: 1px solid #eee; border-radius: 12px; }
     .step h3 { margin: 0 0 8px; }
@@ -13,10 +9,8 @@
     .err { background: #fdecec; padding: 10px 12px; border-radius: 10px; margin: 12px 0; }
     ol li { margin: 6px 0; }
   </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="card">
+{% endblock %}
+{% block content %}
       <h2>Connect to the shared Google Sheet</h2>
       {% if error %}<div class="err">❌ {{ error }}</div>{% endif %}
 
@@ -49,8 +43,8 @@
         </form>
         <p class="muted">The code contains a secret key made just for you. Only the app (with the connection link) can use the script.</p>
       </div>
-    </div>
-  </div>
+{% endblock %}
+{% block scripts %}
   <script>
     function copyScript(){
       const t = document.getElementById('script');
@@ -59,6 +53,4 @@
         .catch(() => document.execCommand('copy'));
     }
   </script>
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
-</body>
-</html>
+{% endblock %}

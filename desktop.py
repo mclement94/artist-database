@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -25,7 +26,7 @@ import webview
 from waitress import serve
 from webview.menu import Menu, MenuAction
 
-from app import _port_free, app
+from app import app
 from artistdb import updater
 from artistdb.services import documents
 from artistdb.version import VERSION
@@ -67,6 +68,11 @@ class Api:
             f.write(r.content)
         subprocess.run(["open", path])
         return ""
+
+
+def _port_free(host, port) -> bool:
+    with socket.socket() as s:
+        return s.connect_ex((host, port)) != 0
 
 
 def check_updates():

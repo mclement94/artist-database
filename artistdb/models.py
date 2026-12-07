@@ -15,28 +15,11 @@ from typing import Optional
 # Columns of the "Artworks" tab, in the order used for a brand-new sheet.
 # The app finds columns by header name, so people may reorder them in the
 # sheet (but should not rename them).
-ARTWORK_FIELDS = [
-    "id",
-    "title",
-    "year",
-    "series",
-    "medium",
-    "dimensions",
-    "description",
-    "edition_type",
-    "edition_info",
-    "status",
-    "for_sale",
-    "price",
-    "notes",
-    "images",             # comma-separated Google Drive file IDs
-    "certificate_image",  # Drive file ID of the image used on certificates
-    "sort_order",
-    "created_at",
-    "deleted",
-    "updated_at",
-    "updated_by",
-]
+ARTWORK_FIELDS = ["id", "title", "year", "series", "medium", "dimensions", "description", "edition_type",
+                  "edition_info", "status", "for_sale", "price", "notes",
+                  "images",             # comma-separated Google Drive file IDs
+                  "certificate_image",  # Drive file ID of the picture used on certificates
+                  "sort_order", "created_at", "deleted", "updated_at", "updated_by"]
 
 # Fields a person edits in the app (used for change detection / conflicts)
 EDITABLE_FIELDS = [
@@ -102,6 +85,10 @@ def truthy(value) -> bool:
     return str(value or "").strip().lower() in ("true", "yes", "1", "y", "x", "waar", "ja")
 
 
+TEXT_FIELDS = ["title", "year", "series", "medium", "dimensions", "description", "edition_type", "edition_info",
+               "price", "notes", "updated_at", "updated_by"]
+
+
 @dataclass
 class Artwork:
     id: str
@@ -117,93 +104,51 @@ class Artwork:
     for_sale: bool = False
     price: str = ""
     notes: str = ""
-    images: list = field(default_factory=list)
-    certificate_image_filename: str = ""
+    images: list = field(default_factory=list)  # Drive file IDs
+    certificate_image_filename: str = ""        # the one chosen for certificates ("" = the first)
     sort_order: float = 0.0
     created_at: Optional[datetime] = None
     deleted: bool = False
     updated_at: str = ""
     updated_by: str = ""
-    row: int = 0  # sheet row number (1-based) when it was read; informational only
+    row: int = 0  # Sheet row number when it was read (for links to the row)
 
     @classmethod
     def from_row(cls, values: dict, row: int = 0) -> "Artwork":
-        def s(key):
-            return str(values.get(key, "") or "").strip()
-
+        s = {k: str(v or "").strip() for k, v in values.items()}
         try:
-            sort_order = float(s("sort_order").replace(",", ".") or 0)
+            sort_order = float(s.get("sort_order", "").replace(",", ".") or 0)
         except ValueError:
             sort_order = 0.0
-
-        return cls(
-            id=s("id"),
-            title=s("title"),
-            year=s("year"),
-            series=s("series"),
-            medium=s("medium"),
-            dimensions=s("dimensions"),
-            description=s("description"),
-            edition_type=s("edition_type"),
-            edition_info=s("edition_info"),
-            status=(s("status").lower() or "working"),
-            for_sale=truthy(values.get("for_sale")),
-            price=s("price"),
-            notes=s("notes"),
-            images=[x.strip() for x in s("images").split(",") if x.strip()],
-            certificate_image_filename=s("certificate_image"),
-            sort_order=sort_order,
-            created_at=parse_time(s("created_at")),
-            deleted=truthy(values.get("deleted")),
-            updated_at=s("updated_at"),
-            updated_by=s("updated_by"),
-            row=row,
-        )
+        return cls(id=s.get("id", ""), **{f: s.get(f, "") for f in TEXT_FIELDS},
+                   status=s.get("status", "").lower() or "working", for_sale=truthy(s.get("for_sale")),
+                   images=[x.strip() for x in s.get("images", "").split(",") if x.strip()],
+                   certificate_image_filename=s.get("certificate_image", ""), sort_order=sort_order,
+                   created_at=parse_time(s.get("created_at")), deleted=truthy(s.get("deleted")), row=row)
 
     def field_values(self) -> dict:
-        """The editable fields as the strings stored in the sheet."""
-        return {
-            "title": self.title,
-            "year": self.year,
-            "series": self.series,
-            "medium": self.medium,
-            "dimensions": self.dimensions,
-            "description": self.description,
-            "edition_type": self.edition_type,
-            "edition_info": self.edition_info,
-            "status": self.status,
-            "for_sale": "TRUE" if self.for_sale else "FALSE",
-            "price": self.price,
-            "notes": self.notes,
-            "images": ",".join(self.images),
-            "certificate_image": self.certificate_image_filename,
-        }
-
-    # ---- template helpers (same names the templates used before) ----
-
-    @property
-    def image_filename(self) -> Optional[str]:
-        """Main image: the certificate image, else the first image."""
-        return self.certificate_image or None
+        """The editable fields as stored in the Sheet."""
+        values = {f: getattr(self, f) for f in EDITABLE_FIELDS if f not in ("for_sale", "images", "certificate_image")}
+        values.update(for_sale="TRUE" if self.for_sale else "FALSE", images=",".join(self.images),
+                      certificate_image=self.certificate_image_filename)
+        return values
 
     @property
     def certificate_image(self) -> Optional[str]:
-        if self.certificate_image_filename and self.certificate_image_filename in self.images:
+        """The main picture: the chosen certificate image, else the first."""
+        if self.certificate_image_filename in self.images:
             return self.certificate_image_filename
         return self.images[0] if self.images else None
 
     @property
     def exc_vat(self):
-        """Price excluding VAT (6%), as a number. Reads European notation: "3.500€" = 3500, "1.250,50" = 1250.5"""
+        """Price excluding VAT, as a number (European notation: "3.500€" = 3500)."""
         return parse_price(self.price)
 
     @property
     def inc_vat(self):
-        """Price including VAT (6%)"""
-        exc = self.exc_vat
-        if exc is None:
-            return None
-        return exc * 1.06
+        """Price including 6% VAT."""
+        return None if self.exc_vat is None else self.exc_vat * 1.06
 
 
 @dataclass
@@ -217,14 +162,5 @@ class LocationLog:
 
     @classmethod
     def from_row(cls, values: dict) -> "LocationLog":
-        def s(key):
-            return str(values.get(key, "") or "").strip()
-
-        return cls(
-            log_id=s("log_id"),
-            artwork_id=s("artwork_id"),
-            location=s("location"),
-            note=s("note"),
-            changed_at=parse_time(s("changed_at")),
-            changed_by=s("changed_by"),
-        )
+        s = {k: str(values.get(k, "") or "").strip() for k in LOG_FIELDS}
+        return cls(**{**s, "changed_at": parse_time(s["changed_at"])})

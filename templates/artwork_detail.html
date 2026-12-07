@@ -1,14 +1,6 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{{ artwork.title }}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-  <div class="wrap">
-    <div class="card">
+{% extends "base.html" %}
+{% block title %}{{ artwork.title }}{% endblock %}
+{% block content %}
 
       <h1 style="margin-bottom:0.4em;">{{ artwork.title }}</h1>
 
@@ -17,8 +9,8 @@
         <!-- Left: image + badges -->
         <div>
           <div class="imgbox">
-            {% if artwork.image_filename %}
-              <img src="{{ url_for('artworks.uploaded_file', filename=artwork.image_filename, size=2000) }}" alt="Artwork image">
+            {% if artwork.certificate_image %}
+              <img src="{{ url_for('main.uploaded_file', filename=artwork.certificate_image, size=2000) }}" alt="Artwork image">
             {% else %}
               <div class="empty">No image</div>
             {% endif %}
@@ -40,8 +32,8 @@
             <div class="section" style="margin-top:14px;">
               <div class="k" style="margin-bottom:6px;">Other uploaded images</div>
               <div class="v" style="display:flex; flex-wrap:wrap; gap:10px;">
-                {% for filename in artwork.images if filename != artwork.image_filename %}
-                  <img src="{{ url_for('artworks.uploaded_file', filename=filename, size=600) }}" alt="Artwork image" style="max-width:120px; border-radius:12px; border:1px solid #ddd;">
+                {% for filename in artwork.images if filename != artwork.certificate_image %}
+                  <img src="{{ url_for('main.uploaded_file', filename=filename, size=600) }}" alt="Artwork image" style="max-width:120px; border-radius:12px; border:1px solid #ddd;">
                 {% endfor %}
               </div>
             </div>
@@ -106,31 +98,26 @@
 
           <div class="actions">
             {% if artwork.status != 'sold' %}
-              <a class="btn" href="{{ url_for('artworks.edit_artwork', artwork_id=artwork.id) }}">Edit artwork</a>
+              <a class="btn" href="{{ url_for('main.edit_artwork', artwork_id=artwork.id) }}">Edit artwork</a>
             {% else %}
               <button class="btn" disabled style="opacity:0.5; cursor:not-allowed;">Edit artwork (sold - locked)</button>
             {% endif %}
 
-            <a class="btn" href="{{ url_for('certificates.certificate_pdf', artwork_id=artwork.id) }}" target="_blank">
+            <a class="btn" href="{{ url_for('main.certificate_pdf', artwork_id=artwork.id) }}" target="_blank">
               Print / Save certificate (PDF)
             </a>
 
 
-            <a class="btn" href="{{ url_for('box.box_label_pdf', artwork_id=artwork.id) }}" target="_blank">
+            <a class="btn" href="{{ url_for('main.box_label_pdf', artwork_id=artwork.id) }}" target="_blank">
               Print box label (PDF + QR)
             </a>
 
-            <a class="btn secondary" href="{{ url_for('box.box_page', artwork_id=artwork.id) }}">
+            <a class="btn secondary" href="{{ url_for('main.box_page', artwork_id=artwork.id) }}">
               What’s in the box
             </a>
           </div>
 
-          <a class="back" href="{{ url_for('artworks.artwork_list') }}">← Back to list</a>
+          <a class="back" href="{{ url_for('main.artwork_list') }}">← Back to list</a>
         </div>
       </div>
-
-    </div>
-  </div>
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
-</body>
-</html>
+{% endblock %}

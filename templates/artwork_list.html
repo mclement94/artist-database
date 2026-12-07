@@ -1,20 +1,14 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>Artworks</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{% extends "base.html" %}
+{% block title %}Artworks{% endblock %}
+{% block head %}
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-</head>
-<body>
-  <div class="wrap">
-    {% include "_update_banner.html" %}
-    <div class="card">
+{% endblock %}
+{% block content %}
 
       <div class="headerbar">
         <h2 style="margin:0;">List Of Artworks</h2>
         <div class="header-actions">
-          <a class="btn" href="{{ url_for('artworks.add_artwork') }}">Add artwork</a>
+          <a class="btn" href="{{ url_for('main.add_artwork') }}">Add artwork</a>
           <button class="btn" id="printSelectedBtn" type="button" disabled title="Select artworks first">Print labels</button>
           <button class="btn" id="printCertsBtn" type="button" disabled title="Select artworks first">Print certificates</button>
           <button class="btn" id="printBtn" type="button">Print page</button>
@@ -78,10 +72,10 @@
 
           <!-- server-side status filter buttons -->
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <a class="btn-small {% if not status %}active{% endif %}" href="{{ url_for('artworks.artwork_list') }}">All</a>
-            <a class="btn-small {% if status=='working' %}active{% endif %}" href="{{ url_for('artworks.artwork_list', status='working') }}">🔵 Working</a>
-            <a class="btn-small {% if status=='for_sale' %}active{% endif %}" href="{{ url_for('artworks.artwork_list', status='for_sale') }}">🟢 For sale</a>
-            <a class="btn-small {% if status=='sold' %}active{% endif %}" href="{{ url_for('artworks.artwork_list', status='sold') }}">🔴 Sold</a>
+            <a class="btn-small {% if not status %}active{% endif %}" href="{{ url_for('main.artwork_list') }}">All</a>
+            <a class="btn-small {% if status=='working' %}active{% endif %}" href="{{ url_for('main.artwork_list', status='working') }}">🔵 Working</a>
+            <a class="btn-small {% if status=='for_sale' %}active{% endif %}" href="{{ url_for('main.artwork_list', status='for_sale') }}">🟢 For sale</a>
+            <a class="btn-small {% if status=='sold' %}active{% endif %}" href="{{ url_for('main.artwork_list', status='sold') }}">🔴 Sold</a>
           </div>
 
           <button class="btn-small" id="resetBtn" type="button">Reset</button>
@@ -135,12 +129,12 @@
                        style="width:18px; height:18px; cursor:pointer; flex-shrink:0;">
 
                 <a class="rowlink"
-                   href="{{ url_for('artworks.artwork_detail', artwork_id=artwork.id) }}"
+                   href="{{ url_for('main.artwork_detail', artwork_id=artwork.id) }}"
                    style="text-decoration:none; color:inherit; flex:1; min-width:0; display:flex; align-items:center; gap:12px;"
                 >
                   <div class="thumb">
-                    {% if artwork.image_filename %}
-                      <img src="{{ url_for('artworks.uploaded_file', filename=artwork.image_filename, size=600) }}" alt="">
+                    {% if artwork.certificate_image %}
+                      <img src="{{ url_for('main.uploaded_file', filename=artwork.certificate_image, size=600) }}" alt="">
                     {% endif %}
                   </div>
 
@@ -158,7 +152,7 @@
                   <div style="display:flex; align-items:center; gap:8px;">
 
                     <form method="post"
-                          action="{{ url_for('artworks.delete_artwork', artwork_id=artwork.id) }}"
+                          action="{{ url_for('main.delete_artwork', artwork_id=artwork.id) }}"
                           onsubmit="return confirm('Delete this artwork? It will be hidden everywhere. (It stays in the Google Sheet with deleted = TRUE, so it can be restored there.)');"
                           style="margin:0;"
                     >
@@ -189,258 +183,99 @@
       {% endif %}
 
       <a class="back" href="{{ url_for('main.home') }}">← Home</a>
-    </div>
-  </div>
-
+{% endblock %}
+{% block scripts %}
   <script>
-    (function(){
-      const q = document.getElementById('q');
-      const fMedium = document.getElementById('fMedium');
-      const fYear = document.getElementById('fYear');
-      const fProject = document.getElementById('fProject');
+    const $ = (id) => document.getElementById(id);
+    const filters = [$('q'), $('fMedium'), $('fYear'), $('fProject')];
+    const rows = () => document.querySelectorAll('#items .row');
+    const checked = () => Array.from(document.querySelectorAll('.artwork-checkbox:checked')).map(cb => cb.value);
+    const norm = (v) => (v || '').trim().toLowerCase();
 
-      const items = document.getElementById('items');
-      const emptyState = document.getElementById('emptyState');
-
-      const shown = document.getElementById('shown');
-      const activeText = document.getElementById('activeText');
-      const resetBtn = document.getElementById('resetBtn');
-      const printBtn = document.getElementById('printBtn');
-
-      // Bulk edit elements
-      const bulkEditSection = document.getElementById('bulkEditSection');
-      const bulkField = document.getElementById('bulkField');
-      const bulkValue = document.getElementById('bulkValue');
-      const bulkApplyBtn = document.getElementById('bulkApplyBtn');
-      const bulkCancelBtn = document.getElementById('bulkCancelBtn');
-      const selectedCount = document.getElementById('selectedCount');
-
-      const norm = (v) => (v || '').toString().trim().toLowerCase();
-
-      function getSelectedCheckboxes() {
-        return Array.from(document.querySelectorAll('.artwork-checkbox:checked'));
-      }
-
-      function updateBulkUI() {
-        const selected = getSelectedCheckboxes();
-        const hasSelection = selected.length > 0;
-        selectedCount.textContent = selected.length;
-        if (bulkEditSection) bulkEditSection.style.display = hasSelection ? '' : 'none';
-        if (printSelectedBtn) printSelectedBtn.disabled = !hasSelection;
-        if (printCertsBtn) printCertsBtn.disabled = !hasSelection;
-      }
-
-      function apply(){
-        if (!items) return;
-
-        const qs = norm(q.value);
-        const m = norm(fMedium.value);
-        const y = norm(fYear.value);
-        const p = norm(fProject.value);
-
-        const active = [];
-        if (qs) active.push(`Search: “${q.value.trim()}”`);
-        if (m) active.push(`Material: ${fMedium.value}`);
-        if (y) active.push(`Date: ${fYear.value}`);
-        if (p) active.push(`Project: ${fProject.value}`);
-        activeText.textContent = active.length ? active.join(' · ') : '';
-
-        let count = 0;
-        const rows = items.querySelectorAll('.row');
-
-        rows.forEach(row => {
-          const ds = row.dataset;
-          const okSearch = !qs || (ds.search || '').includes(qs);
-          const okM = !m || (ds.medium || '') === m;
-          const okY = !y || (ds.year || '') === y;
-          const okP = !p || (ds.project || '') === p;
-
-          const ok = okSearch && okM && okY && okP;
-          row.style.display = ok ? '' : 'none';
-          if (ok) count += 1;
-        });
-
-        shown.textContent = String(count);
-        if (emptyState) emptyState.style.display = count === 0 ? '' : 'none';
-
-        updateBulkUI();
-      }
-
-      async function applyBulkUpdate() {
-        const selected = getSelectedCheckboxes();
-        const field = bulkField.value;
-        const value = bulkValue.value;
-
-        if (!field) {
-          alert('Please select a field to update');
-          return;
-        }
-
-        if (!value) {
-          alert('Please enter a value');
-          return;
-        }
-
-        const artworkIds = selected.map(cb => cb.value);
-
-        try {
-          const response = await fetch('{{ url_for("artworks.bulk_update_artworks") }}', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              artwork_ids: artworkIds,
-              field: field,
-              value: value
-            })
-          });
-
-          const data = await response.json();
-
-          if (!response.ok) {
-            alert('Error: ' + (data.error || 'Unknown error'));
-            return;
-          }
-
-          alert(data.message || 'Update successful!');
-          location.reload();
-        } catch (error) {
-          alert('Error: ' + error.message);
-        }
-      }
-
-      // Event listeners for checkboxes (so bulk UI appears/disappears)
-      document.addEventListener('change', (e) => {
-        if (e.target && e.target.classList.contains('artwork-checkbox')) {
-          updateBulkUI();
-        }
+    function apply() {
+      const [qs, m, y, p] = filters.map(el => norm(el.value));
+      const labels = ['Search', 'Material', 'Date', 'Project'];
+      $('activeText').textContent = filters
+        .map((el, i) => el.value.trim() && (i ? `${labels[i]}: ${el.value}` : `Search: “${el.value.trim()}”`))
+        .filter(Boolean).join(' · ');
+      let count = 0;
+      rows().forEach(row => {
+        const d = row.dataset;
+        const ok = d.search.includes(qs) && (!m || d.medium === m) && (!y || d.year === y) && (!p || d.project === p);
+        row.style.display = ok ? '' : 'none';
+        count += ok;
       });
+      $('shown').textContent = count;
+      if ($('emptyState')) $('emptyState').style.display = count ? 'none' : '';
+      updateBulk();
+    }
 
-      // Bulk edit buttons
-      if (bulkApplyBtn) bulkApplyBtn.addEventListener('click', applyBulkUpdate);
+    function updateBulk() {
+      const n = checked().length;
+      $('selectedCount').textContent = n;
+      $('bulkEditSection').style.display = n ? '' : 'none';
+      $('printSelectedBtn').disabled = $('printCertsBtn').disabled = !n;
+    }
 
-      if (bulkCancelBtn) bulkCancelBtn.addEventListener('click', () => {
-        document.querySelectorAll('.artwork-checkbox').forEach(cb => cb.checked = false);
-        bulkField.value = '';
-        bulkValue.value = '';
-        updateBulkUI();
-      });
+    async function post(url, body) {
+      const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || 'HTTP ' + r.status);
+      return data;
+    }
 
-      const printSelectedBtn = document.getElementById('printSelectedBtn');
-      const printCertsBtn = document.getElementById('printCertsBtn');
-      // One PDF with a page per selected artwork: labels (Print Layout Designer) or certificates
-      function printSelected(baseUrl) {
-        const selected = getSelectedCheckboxes();
-        if (selected.length === 0) {
-          alert('Select at least one artwork to print.');
-          return;
-        }
-        const params = new URLSearchParams();
-        selected.forEach(cb => params.append('ids', cb.value));
-        openPdf(baseUrl + '?' + params.toString());
-      }
+    $('bulkApplyBtn').onclick = async () => {
+      const field = $('bulkField').value, value = $('bulkValue').value;
+      if (!field) return alert('Please select a field to update');
+      if (!value) return alert('Please enter a value');
+      try {
+        const data = await post('{{ url_for("main.bulk_update_artworks") }}', {artwork_ids: checked(), field, value});
+        alert(data.message || 'Update successful!');
+        location.reload();
+      } catch (e) { alert('Error: ' + e.message); }
+    };
+    $('bulkCancelBtn').onclick = () => {
+      document.querySelectorAll('.artwork-checkbox').forEach(cb => cb.checked = false);
+      $('bulkField').value = $('bulkValue').value = '';
+      updateBulk();
+    };
+    document.addEventListener('change', e => { if (e.target.classList.contains('artwork-checkbox')) updateBulk(); });
 
-      function reset(){
-        q.value = '';
-        fMedium.value = '';
-        fYear.value = '';
-        fProject.value = '';
-        apply();
-      }
+    // One PDF with a page per selected artwork
+    const printSelected = (url) => {
+      const ids = checked();
+      if (!ids.length) return alert('Select at least one artwork to print.');
+      openPdf(url + '?' + new URLSearchParams(ids.map(id => ['ids', id])));
+    };
+    $('printSelectedBtn').onclick = () => printSelected('{{ url_for("main.print_designer_pdf") }}');
+    $('printCertsBtn').onclick = () => printSelected('{{ url_for("main.certificates_pdf") }}');
+    $('printBtn').onclick = () => window.print();
+    $('resetBtn').onclick = () => { filters.forEach(el => el.value = ''); apply(); };
+    filters.forEach(el => { el.oninput = apply; el.onchange = apply; });
 
-      [q, fMedium, fYear, fProject].forEach(el => {
-        if (!el) return;
-        el.addEventListener('input', apply);
-        el.addEventListener('change', apply);
-      });
-
-      if (resetBtn) resetBtn.addEventListener('click', reset);
-      if (printBtn) printBtn.addEventListener('click', function(){ window.print(); });
-      if (printSelectedBtn) printSelectedBtn.addEventListener('click', () => printSelected('{{ url_for("certificates.print_designer_pdf") }}'));
-      if (printCertsBtn) printCertsBtn.addEventListener('click', () => printSelected('{{ url_for("certificates.certificates_pdf") }}'));
-
-      // Drag and drop reordering
-      let draggedElement = null;
-
-      function handleDragStart(e) {
-        draggedElement = this;
-        this.style.opacity = '0.5';
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/html', this.outerHTML);
-      }
-
-      function handleDragOver(e) {
+    // Drag and drop: tell the server which artwork moved and its new neighbours
+    let dragged = null;
+    rows().forEach(row => {
+      row.ondragstart = (e) => { dragged = row; row.style.opacity = '0.5'; e.dataTransfer.effectAllowed = 'move'; };
+      row.ondragover = (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; };
+      row.ondragenter = () => row.classList.add('drag-over');
+      row.ondragleave = () => row.classList.remove('drag-over');
+      row.ondragend = () => { row.style.opacity = ''; rows().forEach(r => r.classList.remove('drag-over')); };
+      row.ondrop = (e) => {
         e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        return false;
-      }
+        row.classList.remove('drag-over');
+        if (!dragged || dragged === row) return;
+        const all = Array.from(rows());
+        row.parentNode.insertBefore(dragged, all.indexOf(dragged) < all.indexOf(row) ? row.nextSibling : row);
+        const prev = dragged.previousElementSibling, next = dragged.nextElementSibling;
+        post('{{ url_for("main.reorder_artworks") }}', {
+          artwork_id: dragged.dataset.artworkId,
+          above_id: prev ? prev.dataset.artworkId : null,
+          below_id: next ? next.dataset.artworkId : null,
+        }).catch(() => { alert('Could not save the new order. The page will reload.'); location.reload(); });
+      };
+    });
 
-      function handleDragEnter(e) {
-        this.classList.add('drag-over');
-      }
-
-      function handleDragLeave(e) {
-        this.classList.remove('drag-over');
-      }
-
-      function handleDrop(e) {
-        e.stopPropagation();
-        e.preventDefault();
-
-        if (draggedElement !== this) {
-          // Reorder the DOM elements
-          const allRows = Array.from(items.querySelectorAll('.row'));
-          const draggedIndex = allRows.indexOf(draggedElement);
-          const targetIndex = allRows.indexOf(this);
-
-          if (draggedIndex < targetIndex) {
-            this.parentNode.insertBefore(draggedElement, this.nextSibling);
-          } else {
-            this.parentNode.insertBefore(draggedElement, this);
-          }
-
-          // Tell the server only which artwork moved and its new neighbours
-          const prev = draggedElement.previousElementSibling;
-          const next = draggedElement.nextElementSibling;
-          fetch('{{ url_for("artworks.reorder_artworks") }}', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              artwork_id: draggedElement.dataset.artworkId,
-              above_id: prev && prev.classList.contains('row') ? prev.dataset.artworkId : null,
-              below_id: next && next.classList.contains('row') ? next.dataset.artworkId : null
-            })
-          }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); })
-          .catch(error => {
-            console.error('Error reordering artworks:', error);
-            alert('Could not save the new order. The page will reload.');
-            location.reload();
-          });
-        }
-
-        this.classList.remove('drag-over');
-        return false;
-      }
-
-      function handleDragEnd(e) {
-        this.style.opacity = '';
-        items.querySelectorAll('.row').forEach(row => {
-          row.classList.remove('drag-over');
-        });
-      }
-
-      // Add drag and drop event listeners to rows
-      document.querySelectorAll('.row').forEach(row => {
-        row.addEventListener('dragstart', handleDragStart);
-        row.addEventListener('dragover', handleDragOver);
-        row.addEventListener('dragenter', handleDragEnter);
-        row.addEventListener('dragleave', handleDragLeave);
-        row.addEventListener('drop', handleDrop);
-        row.addEventListener('dragend', handleDragEnd);
-      });
-
-      apply();
-    })();
+    apply();
   </script>
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
-</body>
-</html>
+{% endblock %}

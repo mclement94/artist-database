@@ -6,11 +6,8 @@ from . import updater
 from .config import Config
 from .version import VERSION
 from .repository import NotConfigured, NotFound, StorageError
-from .routes.artworks import bp as artworks_bp
+from .routes import bp
 from .services.images import BadImage
-from .routes.box import bp as box_bp
-from .routes.certificates import bp as certificates_bp
-from .routes.main import bp as main_bp
 
 
 def create_app(repo=None, config: dict = None) -> Flask:
@@ -30,10 +27,7 @@ def create_app(repo=None, config: dict = None) -> Flask:
     if repo is not None:
         app.extensions["artistdb_repo"] = repo
 
-    app.register_blueprint(main_bp)
-    app.register_blueprint(artworks_bp)
-    app.register_blueprint(certificates_bp)
-    app.register_blueprint(box_bp)
+    app.register_blueprint(bp)
 
     from .models import format_eur
     app.jinja_env.filters["eur"] = format_eur

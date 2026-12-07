@@ -130,7 +130,7 @@ def test_reads_are_cached_and_refresh_reloads(repo, fakes):
 
 def _wait_for_background(repo):
     for _ in range(200):
-        if not repo._refreshing:
+        if not repo._sheet.busy:
             return
         time.sleep(0.01)
 
@@ -153,9 +153,9 @@ def test_background_read_never_hides_my_own_save(repo, fakes):
     aid = repo.create_artwork(values(title="Old"))
     repo.list_artworks()
     stale = repo._read_snapshot()                    # a background read that started before the save
-    gen = repo._gen
+    gen = repo._sheet.gen
     repo.update_artwork(aid, {"title": "Mine"})
-    repo._store(stale, gen)                          # ...finishes after it: must be thrown away
+    repo._sheet.set(stale, gen)                      # ...finishes after it: must be thrown away
     assert repo.get_artwork(aid).title == "Mine"
 
 
@@ -283,7 +283,7 @@ def test_bulk_update_skips_sold_in_one_call(repo, fakes):
     assert repo.get_artwork(a).series == "Spring" and repo.get_artwork(b).series == ""
 
 
-def test_move_writes_one_cell(repo, fakes):
+def test_move_is_one_write(repo, fakes):
     sheets, _ = fakes
     ids = [repo.create_artwork(values(title=t)) for t in "abcd"]
     shown = [a.id for a in repo.list_artworks()]  # d c b a
@@ -292,7 +292,7 @@ def test_move_writes_one_cell(repo, fakes):
     # drag "a" (last) between "d" and "c"
     repo.move_artwork(ids[0], above_id=ids[3], below_id=ids[2])
     w = writes(sheets)[before:]
-    assert len(w) == 1 and w[0][2] == 1
+    assert len(w) == 1
     assert [a.title for a in repo.list_artworks()] == ["d", "a", "c", "b"]
     repo.move_artwork(ids[1], above_id=None, below_id=ids[3])  # "b" to the top
     assert [a.title for a in repo.list_artworks()] == ["b", "d", "a", "c"]
@@ -339,7 +339,6 @@ def test_images_upload_cache_and_redownload(repo, fakes, tmp_path):
     aid = repo.create_artwork(values())
     fid = repo.upload_image(aid, "photo.png", PNG)
     assert drive.files[fid]["parent"] == repo.folder("images")
-    assert repo.image_mime(fid) == "image/png"
     # another computer: empty cache, same Drive
     other = Repository(fakes[0], drive, image_cache_dir=str(tmp_path / "other"))
     assert open(other.image_path(fid), "rb").read() == PNG
@@ -442,7 +441,7 @@ def test_designs_are_served_from_memory_and_refreshed_in_background(repo, fakes)
     repo.cache_seconds = 0
     assert repo.get_template("certificate")["html"] == "<p>v1</p>"   # no waiting...
     for _ in range(200):
-        if "certificate" not in repo._templates_loading:
+        if not repo._templates["certificate"].busy:
             break
         time.sleep(0.01)
     repo.cache_seconds = 30

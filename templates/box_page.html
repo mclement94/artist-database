@@ -1,9 +1,6 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>What’s in the box — {{ artwork.title }}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{% extends "base.html" %}
+{% block title %}What’s in the box — {{ artwork.title }}{% endblock %}
+{% block head %}
   <style>
     .layout { display:grid; grid-template-columns: 320px 1fr; gap: 24px; }
     .imgbox { background:#eaeaea; border-radius:14px; overflow:hidden; min-height:220px; }
@@ -19,19 +16,17 @@
     .err { background:#fdecec; }
     @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
   </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="card">
+{% endblock %}
+{% block content %}
       <h2 style="margin-bottom:10px;">What’s in the box</h2>
       <p><strong>{{ artwork.title }}</strong> {% if artwork.year %}({{ artwork.year }}){% endif %}</p>
 
       <div class="layout">
         <div>
           <div class="imgbox">
-            {% if artwork.image_filename %}
+            {% if artwork.certificate_image %}
               <!-- IMPORTANT: this uses the /uploads route, not static/uploads -->
-              <img src="{{ url_for('artworks.uploaded_file', filename=artwork.image_filename, size=1200) }}" alt="Artwork image">
+              <img src="{{ url_for('main.uploaded_file', filename=artwork.certificate_image, size=1200) }}" alt="Artwork image">
             {% endif %}
           </div>
 
@@ -123,7 +118,7 @@
               <div class="msg err">{{ error }}</div>
             {% endif %}
 
-            <form method="post" action="{{ url_for('box.box_page', artwork_id=artwork.id) }}">
+            <form method="post" action="{{ url_for('main.box_page', artwork_id=artwork.id) }}">
               <p>
                 <label>New location</label><br>
                 <input name="location" placeholder="e.g. Studio / Storage A / Gallery / Loan to …">
@@ -141,9 +136,5 @@
         </div>
       </div>
 
-      <a class="back" href="{{ url_for('artworks.artwork_detail', artwork_id=artwork.id) }}">← Back to artwork</a>
-    </div>
-  </div>
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
-</body>
-</html>
+      <a class="back" href="{{ url_for('main.artwork_detail', artwork_id=artwork.id) }}">← Back to artwork</a>
+{% endblock %}
