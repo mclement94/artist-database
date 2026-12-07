@@ -36,11 +36,11 @@ def _qr_data_uri(url: str) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def tags(artwork, artist_name: str) -> dict:
-    """Every merge tag the designers offer, for one artwork."""
+def tags(artwork, artist_name: str, used=None) -> dict:
+    """The merge tags for one artwork. Pictures and the QR code only if the design uses them (`used`)."""
     repo = get_repo()
+    want = lambda tag: used is None or tag in used
     box_url = repo.qr_url(artwork)  # where the QR code on a box label leads (the QR form, if set)
-    images = [repo.image_data_uri(i) for i in artwork.images[:5]]
     text = {
         "artist_name": artist_name, "artwork_title": artwork.title, "year": artwork.year,
         "medium": artwork.medium, "dimensions": artwork.dimensions, "series": artwork.series,
@@ -50,9 +50,13 @@ def tags(artwork, artist_name: str) -> dict:
         "box_url": box_url,
     }
     values = {k: str(escape(v or "—")) for k, v in text.items()}
-    values.update({f"artwork_image_url_{n}": uri for n, uri in enumerate(images, start=1)})
-    values["artwork_image_url"] = repo.image_data_uri(artwork.certificate_image)
-    values["qr_code_url"] = _qr_data_uri(box_url)
+    for n, file_id in enumerate(artwork.images[:5], start=1):
+        if want(f"artwork_image_url_{n}"):
+            values[f"artwork_image_url_{n}"] = repo.image_data_uri(file_id)
+    if want("artwork_image_url"):
+        values["artwork_image_url"] = repo.image_data_uri(artwork.certificate_image)
+    if want("qr_code_url"):
+        values["qr_code_url"] = _qr_data_uri(box_url)
     values["signature_line"] = ('<span style="display:inline-block;border-bottom:1px solid #111;'
                                 'min-width:260px;height:1.2em"></span>')
     return values
@@ -67,7 +71,8 @@ def fill(template_html: str, values: dict) -> str:
 
 def pages(template_html: str, artworks, artist_name: str) -> str:
     """One page per artwork, as a full HTML document."""
-    body = "".join(f'<section style="break-after:page">{fill(template_html, tags(a, artist_name))}</section>'
+    used = set(_TAG.findall(template_html or ""))
+    body = "".join(f'<section style="break-after:page">{fill(template_html, tags(a, artist_name, used))}</section>'
                    for a in artworks)
     return f"""<!doctype html>
 <html><head><meta charset="utf-8">

@@ -90,6 +90,23 @@ def _new_id(taken) -> str:
             return new
 
 
+def _shrink(src: str, dst: str, max_side: int):
+    """Smaller copy for PDFs (the original stays as it is in Drive)."""
+    from PIL import Image
+    img = Image.open(src)
+    if max(img.size) <= max_side:
+        with open(src, "rb") as f, open(dst + ".part", "wb") as out:
+            out.write(f.read())
+    else:
+        keep_png = img.format == "PNG"
+        img.thumbnail((max_side, max_side))
+        if keep_png:
+            img.save(dst + ".part", "PNG")
+        else:
+            img.convert("RGB").save(dst + ".part", "JPEG", quality=88)
+    os.replace(dst + ".part", dst)
+
+
 def _mime(data: bytes) -> str:
     return "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
 
@@ -147,6 +164,7 @@ class Repository:
         self._refreshing = False
         self._meta, self._gids = {}, {}
         self._templates = {}     # kind -> (time loaded, data)
+        self._templates_loading = set()
         self._template_ids = {}  # kind -> (json file id, html file id)
 
     # ------------------------------------------------------------------ setup
@@ -263,6 +281,11 @@ class Repository:
 
     def preload(self):
         """Load the Sheet and fetch missing pictures before anyone asks (called when the app starts)."""
+        for kind in ("certificate", "print"):
+            try:
+                self.get_template(kind)
+            except Exception:
+                pass
         for artwork in self.list_artworks():
             for file_id in artwork.images:
                 try:
@@ -602,11 +625,16 @@ class Repository:
         with open(self.image_path(file_id), "rb") as f:
             return _mime(f.read(8))
 
-    def image_data_uri(self, file_id: str) -> str:
+    def image_data_uri(self, file_id: str, max_side: int = 2000) -> str:
+        """The picture, at most max_side pixels (plenty for A4 print), ready to put in a PDF page."""
         if not file_id:
             return ""
         try:
-            with open(self.image_path(file_id), "rb") as f:
+            path = self.image_path(file_id)
+            small = f"{path}.{max_side}"
+            if not os.path.isfile(small):
+                _shrink(path, small, max_side)
+            with open(small, "rb") as f:
                 data = f.read()
         except Exception:
             return ""
@@ -631,19 +659,40 @@ class Repository:
         return self._template_ids[kind]
 
     def get_template(self, kind: str) -> dict:
-        """{design_json, html, updated_at}, all None if nothing saved yet."""
+        """
+        {design_json, html, updated_at}, all None if nothing saved yet.
+        Like the Sheet: an older copy is used right away while a fresh one loads in the background.
+        """
         with self._lock:
             hit = self._templates.get(kind)
-            if hit and time.time() - hit[0] < self.cache_seconds:
+            if hit:
+                if time.time() - hit[0] >= self.cache_seconds and kind not in self._templates_loading:
+                    self._templates_loading.add(kind)
+                    threading.Thread(target=self._reload_template, args=(kind,), daemon=True).start()
                 return hit[1]
-            json_id, html_id = self._template_files(kind)
-            out = {"design_json": None, "html": None, "updated_at": None}
-            if json_id:
-                out = {"design_json": self.drive.download(json_id).decode(),
-                       "html": self.drive.download(html_id).decode() if html_id else None,
-                       "updated_at": self.drive.modified_time(json_id)}
+            out = self._download_template(kind)
             self._templates[kind] = (time.time(), out)
             return out
+
+    def _download_template(self, kind: str) -> dict:
+        json_id, html_id = self._template_files(kind)
+        if not json_id:
+            return {"design_json": None, "html": None, "updated_at": None}
+        return {"design_json": self.drive.download(json_id).decode(),
+                "html": self.drive.download(html_id).decode() if html_id else None,
+                "updated_at": self.drive.modified_time(json_id)}
+
+    def _reload_template(self, kind: str):
+        try:
+            before = self._templates.get(kind)
+            out = self._download_template(kind)
+            with self._lock:
+                if self._templates.get(kind) is before:  # not saved by us meanwhile
+                    self._templates[kind] = (time.time(), out)
+        except Exception:
+            pass
+        finally:
+            self._templates_loading.discard(kind)
 
     def save_template(self, kind: str, design_json: str, html: str, base_updated_at: str = None,
                       force: bool = False) -> str:
@@ -663,5 +712,6 @@ class Repository:
             else:
                 html_id = self.drive.upload(f"{kind}.html", html.encode(), "text/html", folder)
             self._template_ids[kind] = (json_id, html_id)
-            self._templates.pop(kind, None)
-            return self.drive.modified_time(json_id)
+            updated_at = self.drive.modified_time(json_id)
+            self._templates[kind] = (time.time(), {"design_json": design_json, "html": html, "updated_at": updated_at})
+            return updated_at

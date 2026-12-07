@@ -431,3 +431,36 @@ def test_preload_fetches_pictures(repo, fakes, tmp_path):
     colleague = Repository(sheets, drive, image_cache_dir=str(tmp_path / "new-mac"), user_name="bob")
     colleague.preload()
     assert os.path.isfile(str(tmp_path / "new-mac" / fid))
+
+
+def test_designs_are_served_from_memory_and_refreshed_in_background(repo, fakes):
+    _, drive = fakes
+    repo.save_template("certificate", "{}", "<p>v1</p>")
+    assert repo.get_template("certificate")["html"] == "<p>v1</p>"   # saved copy: no download needed
+    other = repo.__class__(repo.sheets, drive, image_cache_dir=repo.image_cache_dir, user_name="bob")
+    other.save_template("certificate", "{}", "<p>v2</p>", base_updated_at=repo.get_template("certificate")["updated_at"])
+    repo.cache_seconds = 0
+    assert repo.get_template("certificate")["html"] == "<p>v1</p>"   # no waiting...
+    for _ in range(200):
+        if "certificate" not in repo._templates_loading:
+            break
+        time.sleep(0.01)
+    repo.cache_seconds = 30
+    assert repo.get_template("certificate")["html"] == "<p>v2</p>"   # ...the colleague's design arrives
+
+
+def test_pdf_pictures_are_shrunk_and_only_when_used(repo, client, app):
+    import base64, io
+    from PIL import Image
+    from artistdb.services import documents
+    buf = io.BytesIO()
+    Image.new("RGB", (3000, 1500), "red").save(buf, "JPEG")
+    aid = repo.create_artwork(values())
+    fid = repo.upload_image(aid, "big.jpg", buf.getvalue())
+    repo.update_artwork(aid, {"images": fid, "certificate_image": fid})
+    art = repo.get_artwork(aid)
+    with app.app_context():
+        uri = documents.tags(art, "X")["artwork_image_url"]
+        assert max(Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1]))).size) == 2000
+        html = documents.pages("<h1>%%artwork_title%%</h1>", [art], "X")
+        assert "base64" not in html  # design without pictures or QR: nothing heavy added
