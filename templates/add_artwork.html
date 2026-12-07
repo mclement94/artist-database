@@ -28,7 +28,7 @@
 
         <div class="section">
           <label>Series / Project <span class="req">*</span></label>
-          <input required name="series" placeholder="Optional">
+          <input name="series" placeholder="Optional">
         </div>
 
         <div class="section">
@@ -89,7 +89,7 @@
         <div class="section">
           <label>Artwork images</label>
           <input type="file" name="images" accept="image/*" multiple>
-          <div class="hint">JPG / JPEG / PNG • upload one or more images. The first image will be used for certificates by default.</div>
+          <div class="hint">Any photo (JPG, PNG, iPhone photos…) • upload one or more images. The first image will be used for certificates by default.</div>
         </div>
 
         <!-- ACTIONS -->
@@ -102,5 +102,6 @@
 
     </div>
   </div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

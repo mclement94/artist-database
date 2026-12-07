@@ -2,43 +2,66 @@
 """
 Central configuration.
 
-This keeps environment variables / file paths out of your route logic.
+Per-user files (settings, image cache, secret key) live in the user's
+app-data folder, so updates never touch them and they are never committed:
+  ~/Library/Application Support/ArtistDatabase
 
-Render vs Raspberry Pi:
-- You can keep DATA_DIR on /var/data (persistent disk)
-- Or fall back to local folder during dev
+Settings: `settings.env` in that folder for the installed app; when
+running from the source code, `.env` next to app.py (copy `.env.example`).
 """
 
 import os
+import secrets
+import sys
+
+from dotenv import load_dotenv
+from platformdirs import user_data_dir
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+FROZEN = getattr(sys, "frozen", False)  # running as the installed .app
+DATA_DIR = os.environ.get("ARTISTDB_DATA_DIR") or user_data_dir("ArtistDatabase", appauthor=False)
+os.makedirs(DATA_DIR, exist_ok=True)
+ENV_FILE = os.path.join(DATA_DIR, "settings.env") if FROZEN else os.path.join(BASE_DIR, ".env")
+load_dotenv(ENV_FILE)
+
+
+def _secret_key(data_dir: str) -> str:
+    """A random per-install key for Flask sessions, created once."""
+    env = os.environ.get("SECRET_KEY")
+    if env:
+        return env
+    path = os.path.join(data_dir, "secret_key")
+    if not os.path.isfile(path):
+        with open(path, "w") as f:
+            f.write(secrets.token_hex(32))
+    with open(path) as f:
+        return f.read().strip()
 
 
 class Config:
-    # IMPORTANT: Playwright needs this set early (like in your original app.py)
-    # /app/browsers exists in Docker; locally fall back to "0" (browsers inside the venv)
-    os.environ.setdefault(
-        "PLAYWRIGHT_BROWSERS_PATH",
-        "/app/browsers" if os.path.isdir("/app/browsers") else "0",
-    )
+    BASE_DIR = BASE_DIR
 
-    BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    # Per-user app data (image cache, secret key)
+    DATA_DIR = DATA_DIR
+    IMAGE_CACHE_DIR = os.path.join(DATA_DIR, "image_cache")
+    os.makedirs(IMAGE_CACHE_DIR, exist_ok=True)
 
-    # Render persistent disk often is /var/data
-    DATA_DIR = os.environ.get("DATA_DIR") or ("/var/data" if os.path.isdir("/var/data") else BASE_DIR)
-    os.makedirs(DATA_DIR, exist_ok=True)
+    SECRET_KEY = _secret_key(DATA_DIR)
 
-    UPLOAD_FOLDER = os.path.join(DATA_DIR, "uploads")
-    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+    ENV_FILE = ENV_FILE
 
-    MAIN_DB_PATH = os.path.join(DATA_DIR, "database.db")
-    CERT_DB_PATH = os.path.join(DATA_DIR, "certificate_templates.db")
+    # Google: the connector script's Web app link incl. ?key=... (see SETUP.md)
+    CONNECTION_LINK = os.environ.get("CONNECTION_LINK", "").strip()
+    DRIVE_FOLDER_NAME = os.environ.get("DRIVE_FOLDER_NAME", "Artist Database files")
+    CACHE_SECONDS = int(os.environ.get("CACHE_SECONDS", "30"))
 
-    SECRET_KEY = os.environ.get("SECRET_KEY", "dev-change-me")
+    # Local server
+    HOST = "127.0.0.1"
+    PORT = int(os.environ.get("PORT", "5050"))
 
-    # SQLAlchemy main DB + bind for certificate templates
-    SQLALCHEMY_DATABASE_URI = "sqlite:///" + MAIN_DB_PATH
-    SQLALCHEMY_BINDS = {"cert": "sqlite:///" + CERT_DB_PATH}
-    SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Name shown in the sheet's updated_by column (defaults to your computer's user name)
+    USER_NAME = os.environ.get("USER_NAME", "").strip()
 
     # App defaults
     ARTIST_NAME = os.environ.get("ARTIST_NAME", "Miet Warlop")
-    ALLOWED_ARTWORK_EXTENSIONS = {"jpg", "jpeg", "png"}
+    UNLAYER_PROJECT_ID = os.environ.get("UNLAYER_PROJECT_ID") or None

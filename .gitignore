@@ -39,3 +39,18 @@ __pycache__/
 
 # Playwright browsers (downloaded, not source)
 browsers/
+
+# Google sign-in: OAuth client file and tokens (never commit)
+client_secret*.json
+token*.json
+*.json.part
+
+# Old SQLite data (kept locally only for the one-time migration)
+*.db
+uploads/
+render-backup/
+
+# Mac app build output
+build/
+dist/
+*.spec

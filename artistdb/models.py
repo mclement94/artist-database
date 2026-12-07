@@ -1,84 +1,201 @@
 # artistdb/models.py
 """
-Database models (tables).
+Plain data objects for artworks and location logs.
 
-Rule of thumb:
-- models.py should NOT contain Flask routes
-- models.py should NOT contain PDF generation
-- models.py just defines data structure + relationships
+The data itself lives in the Google Sheet (see artistdb/repository/).
+These classes only describe one row, plus a few convenience properties
+the HTML templates use (images, exc_vat, inc_vat, ...).
 """
 
-import json
+import re
+from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Optional
 
-from .extensions import db
+# Columns of the "Artworks" tab, in the order used for a brand-new sheet.
+# The app finds columns by header name, so people may reorder them in the
+# sheet (but should not rename them).
+ARTWORK_FIELDS = [
+    "id",
+    "title",
+    "year",
+    "series",
+    "medium",
+    "dimensions",
+    "description",
+    "edition_type",
+    "edition_info",
+    "status",
+    "for_sale",
+    "price",
+    "notes",
+    "images",             # comma-separated Google Drive file IDs
+    "certificate_image",  # Drive file ID of the image used on certificates
+    "sort_order",
+    "created_at",
+    "deleted",
+    "updated_at",
+    "updated_by",
+]
+
+# Fields a person edits in the app (used for change detection / conflicts)
+EDITABLE_FIELDS = [
+    "title", "year", "series", "medium", "dimensions", "description",
+    "edition_type", "edition_info", "status", "for_sale", "price", "notes",
+    "images", "certificate_image",
+]
+
+LOG_FIELDS = ["log_id", "artwork_id", "location", "note", "changed_at", "changed_by"]
+
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
-class Artwork(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
+def parse_time(value: str) -> Optional[datetime]:
+    value = (value or "").strip()
+    if not value:
+        return None
+    for fmt in (TIME_FORMAT, "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value.rstrip("Z"), fmt)
+        except ValueError:
+            continue
+    return None
 
-    title = db.Column(db.String(200), nullable=False)
-    year = db.Column(db.String(10))
-    series = db.Column(db.String(200))
-    medium = db.Column(db.String(200), nullable=False)
-    dimensions = db.Column(db.String(200))
-    description = db.Column(db.Text)
 
-    edition_type = db.Column(db.String(50))
-    edition_info = db.Column(db.String(50))
+def parse_price(text):
+    """
+    "3.500€" -> 3500.0, "30.000€  excl." -> 30000.0, "1.250,50" -> 1250.5,
+    "€ 1,250.50" -> 1250.5, "900" -> 900.0, "" / "on request" -> None
+    """
+    if not text:
+        return None
+    m = re.search(r"\d[\d.,\s]*", str(text))
+    if not m:
+        return None
+    num = re.sub(r"\s", "", m.group(0)).rstrip(".,")
+    if "." in num and "," in num:
+        # whichever comes last is the decimal separator
+        dec, thou = (",", ".") if num.rfind(",") > num.rfind(".") else (".", ",")
+        num = num.replace(thou, "").replace(dec, ".")
+    elif "." in num or "," in num:
+        sep = "." if "." in num else ","
+        parts = num.split(sep)
+        if len(parts) > 2 or len(parts[-1]) == 3:
+            num = "".join(parts)              # 3.500 / 1.000.000 -> thousands
+        else:
+            num = ".".join(parts)             # 12,5 / 12.50 -> decimals
+    try:
+        return float(num)
+    except ValueError:
+        return None
 
-    status = db.Column(db.String(50), default="working")  # working, for_sale, sold
-    for_sale = db.Column(db.Boolean, default=False)
-    price = db.Column(db.String(50))
 
-    notes = db.Column(db.Text)
+def format_eur(amount) -> str:
+    """3500 -> "€ 3.500,00" """
+    if amount is None:
+        return ""
+    s = f"{amount:,.2f}"                      # 3,500.00
+    return "€ " + s.replace(",", "X").replace(".", ",").replace("X", ".")
 
-    image_filename = db.Column(db.String(255))
-    image_filenames = db.Column(db.Text)
-    certificate_image_filename = db.Column(db.String(255))
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-    sort_order = db.Column(db.Integer, default=0)
+
+def truthy(value) -> bool:
+    return str(value or "").strip().lower() in ("true", "yes", "1", "y", "x", "waar", "ja")
+
+
+@dataclass
+class Artwork:
+    id: str
+    title: str = ""
+    year: str = ""
+    series: str = ""
+    medium: str = ""
+    dimensions: str = ""
+    description: str = ""
+    edition_type: str = ""
+    edition_info: str = ""
+    status: str = "working"
+    for_sale: bool = False
+    price: str = ""
+    notes: str = ""
+    images: list = field(default_factory=list)
+    certificate_image_filename: str = ""
+    sort_order: float = 0.0
+    created_at: Optional[datetime] = None
+    deleted: bool = False
+    updated_at: str = ""
+    updated_by: str = ""
+    row: int = 0  # sheet row number (1-based) when it was read; informational only
+
+    @classmethod
+    def from_row(cls, values: dict, row: int = 0) -> "Artwork":
+        def s(key):
+            return str(values.get(key, "") or "").strip()
+
+        try:
+            sort_order = float(s("sort_order").replace(",", ".") or 0)
+        except ValueError:
+            sort_order = 0.0
+
+        return cls(
+            id=s("id"),
+            title=s("title"),
+            year=s("year"),
+            series=s("series"),
+            medium=s("medium"),
+            dimensions=s("dimensions"),
+            description=s("description"),
+            edition_type=s("edition_type"),
+            edition_info=s("edition_info"),
+            status=(s("status").lower() or "working"),
+            for_sale=truthy(values.get("for_sale")),
+            price=s("price"),
+            notes=s("notes"),
+            images=[x.strip() for x in s("images").split(",") if x.strip()],
+            certificate_image_filename=s("certificate_image"),
+            sort_order=sort_order,
+            created_at=parse_time(s("created_at")),
+            deleted=truthy(values.get("deleted")),
+            updated_at=s("updated_at"),
+            updated_by=s("updated_by"),
+            row=row,
+        )
+
+    def field_values(self) -> dict:
+        """The editable fields as the strings stored in the sheet."""
+        return {
+            "title": self.title,
+            "year": self.year,
+            "series": self.series,
+            "medium": self.medium,
+            "dimensions": self.dimensions,
+            "description": self.description,
+            "edition_type": self.edition_type,
+            "edition_info": self.edition_info,
+            "status": self.status,
+            "for_sale": "TRUE" if self.for_sale else "FALSE",
+            "price": self.price,
+            "notes": self.notes,
+            "images": ",".join(self.images),
+            "certificate_image": self.certificate_image_filename,
+        }
+
+    # ---- template helpers (same names the templates used before) ----
 
     @property
-    def images(self):
-        if self.image_filenames:
-            try:
-                value = json.loads(self.image_filenames)
-            except ValueError:
-                return []
-            return [str(x) for x in value if x]
-
-        if self.image_filename:
-            return [self.image_filename]
-
-        return []
-
-    @images.setter
-    def images(self, value):
-        if value is None:
-            self.image_filenames = None
-            return
-
-        self.image_filenames = json.dumps([str(x) for x in value if x])
+    def image_filename(self) -> Optional[str]:
+        """Main image: the certificate image, else the first image."""
+        return self.certificate_image or None
 
     @property
-    def certificate_image(self):
-        if self.certificate_image_filename:
+    def certificate_image(self) -> Optional[str]:
+        if self.certificate_image_filename and self.certificate_image_filename in self.images:
             return self.certificate_image_filename
-        if self.image_filename:
-            return self.image_filename
-        images = self.images
-        return images[0] if images else None
+        return self.images[0] if self.images else None
 
     @property
     def exc_vat(self):
-        """Price excluding VAT (6%)"""
-        if not self.price:
-            return None
-        try:
-            return float(self.price.replace('€', '').replace(',', '').strip())
-        except (ValueError, AttributeError):
-            return None
+        """Price excluding VAT (6%), as a number. Reads European notation: "3.500€" = 3500, "1.250,50" = 1250.5"""
+        return parse_price(self.price)
 
     @property
     def inc_vat(self):
@@ -89,48 +206,25 @@ class Artwork(db.Model):
         return exc * 1.06
 
 
-class LocationLog(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    artwork_id = db.Column(db.Integer, db.ForeignKey("artwork.id"), nullable=False)
+@dataclass
+class LocationLog:
+    log_id: str
+    artwork_id: str
+    location: str = ""
+    note: str = ""
+    changed_at: Optional[datetime] = None
+    changed_by: str = ""
 
-    location = db.Column(db.String(200), nullable=False)
-    note = db.Column(db.Text)
-    changed_at = db.Column(db.DateTime, default=datetime.utcnow)
+    @classmethod
+    def from_row(cls, values: dict) -> "LocationLog":
+        def s(key):
+            return str(values.get(key, "") or "").strip()
 
-    # Backref: artwork.location_logs gives you the log list
-    artwork = db.relationship("Artwork", backref="location_logs")
-
-
-# Legacy table (you said it’s safe to keep; not used by Unlayer flow now)
-class CertificateTemplate(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    settings_json = db.Column(db.Text, nullable=False, default="{}")
-    logo_filename = db.Column(db.String(255), nullable=True)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-
-class UnlayerCertificateTemplate(db.Model):
-    """
-    Stored in the "cert" bind database.
-    This keeps certificate templates separate from the artworks DB.
-    """
-    __bind_key__ = "cert"
-    __tablename__ = "unlayer_certificate_templates"
-
-    id = db.Column(db.Integer, primary_key=True)
-    design_json = db.Column(db.Text, nullable=True)  # JSON string
-    html = db.Column(db.Text, nullable=True)         # exported HTML
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-
-class UnlayerPrintTemplate(db.Model):
-    """
-    Stored in the "cert" bind database as well, but used for print page layouts.
-    """
-    __bind_key__ = "cert"
-    __tablename__ = "unlayer_print_templates"
-
-    id = db.Column(db.Integer, primary_key=True)
-    design_json = db.Column(db.Text, nullable=True)
-    html = db.Column(db.Text, nullable=True)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+        return cls(
+            log_id=s("log_id"),
+            artwork_id=s("artwork_id"),
+            location=s("location"),
+            note=s("note"),
+            changed_at=parse_time(s("changed_at")),
+            changed_by=s("changed_by"),
+        )

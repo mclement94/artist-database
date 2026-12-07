@@ -8,6 +8,7 @@
 </head>
 <body>
   <div class="wrap">
+    {% include "_update_banner.html" %}
     <div class="card">
 
       <div class="headerbar">
@@ -16,8 +17,29 @@
           <a class="btn" href="{{ url_for('artworks.add_artwork') }}">Add artwork</a>
           <button class="btn" id="printSelectedBtn" type="button" disabled>Print selected</button>
           <button class="btn" id="printBtn" type="button">Print page</button>
+          <form method="post" action="{{ url_for('main.refresh') }}" style="margin:0;">
+            <button class="btn" type="submit" title="Load the latest data from the Google Sheet">↻ Refresh</button>
+          </form>
         </div>
       </div>
+
+      <p class="muted" style="margin:6px 0 0;">
+        Data from the shared Google Sheet, loaded {{ loaded_at }} (UTC). Updates automatically every 30 seconds when you reload.
+        {% if sheet_url %}<a href="{{ sheet_url }}" target="_blank">Open the Sheet</a>{% endif %}
+      </p>
+      {% if rows_without_id %}
+        <p class="msg err" style="padding:10px 12px; border-radius:10px; background:#fdecec;">
+          ⚠️ {{ rows_without_id }} new row(s) in the Sheet could not be added to the app yet
+          (someone was editing). Click ↻ Refresh in a moment.
+        </p>
+      {% endif %}
+      {% if duplicate_ids %}
+        <p class="msg err" style="padding:10px 12px; border-radius:10px; background:#fdecec;">
+          ⚠️ These IDs appear on more than one row in the Sheet: <strong>{{ duplicate_ids | join(", ") }}</strong>.
+          Someone probably copied a row. In the Sheet, delete the extra copy (or clear its <code>id</code> cell
+          to make it a separate artwork), then click ↻ Refresh. Until then these artworks can't be edited.
+        </p>
+      {% endif %}
 
       {% set mediums = artworks | map(attribute='medium') | select | list %}
       {% set years = artworks | map(attribute='year') | select | list %}
@@ -136,7 +158,7 @@
 
                     <form method="post"
                           action="{{ url_for('artworks.delete_artwork', artwork_id=artwork.id) }}"
-                          onsubmit="return confirm('Delete this artwork? This cannot be undone.');"
+                          onsubmit="return confirm('Delete this artwork? It will be hidden everywhere. (It stays in the Google Sheet with deleted = TRUE, so it can be restored there.)');"
                           style="margin:0;"
                     >
                       <button type="submit" class="btn-delete" style="opacity:.85;">Delete</button>
@@ -257,7 +279,7 @@
           return;
         }
 
-        const artworkIds = selected.map(cb => parseInt(cb.value, 10));
+        const artworkIds = selected.map(cb => cb.value);
 
         try {
           const response = await fetch('{{ url_for("artworks.bulk_update_artworks") }}', {
@@ -311,7 +333,7 @@
         const params = new URLSearchParams();
         selected.forEach(cb => params.append('ids', cb.value));
         const url = '{{ url_for("certificates.print_designer_pdf") }}' + '?' + params.toString();
-        window.open(url, '_blank');
+        openPdf(url);
       }
 
       function reset(){
@@ -372,19 +394,21 @@
             this.parentNode.insertBefore(draggedElement, this);
           }
 
-          // Collect new order of artwork IDs
-          const newOrder = Array.from(items.querySelectorAll('.row')).map(row => 
-            parseInt(row.dataset.artworkId, 10)
-          );
-
-          // Send to server
+          // Tell the server only which artwork moved and its new neighbours
+          const prev = draggedElement.previousElementSibling;
+          const next = draggedElement.nextElementSibling;
           fetch('{{ url_for("artworks.reorder_artworks") }}', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ artwork_ids: newOrder })
-          }).catch(error => {
+            body: JSON.stringify({
+              artwork_id: draggedElement.dataset.artworkId,
+              above_id: prev && prev.classList.contains('row') ? prev.dataset.artworkId : null,
+              below_id: next && next.classList.contains('row') ? next.dataset.artworkId : null
+            })
+          }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); })
+          .catch(error => {
             console.error('Error reordering artworks:', error);
-            // Revert on error by reloading
+            alert('Could not save the new order. The page will reload.');
             location.reload();
           });
         }
@@ -413,5 +437,6 @@
       apply();
     })();
   </script>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

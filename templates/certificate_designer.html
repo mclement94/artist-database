@@ -78,12 +78,21 @@
       return await res.json();
     }
 
+    // Version of the template this page loaded; sent with saves so the
+    // server can warn if someone else saved in the meantime.
+    let loadedUpdatedAt = null;
+
     async function apiSaveTemplate(payload){
       const res = await fetch("/api/certificate-template", {
         method: "POST",
         headers: { "Content-Type":"application/json" },
         body: JSON.stringify(payload)
       });
+      if(res.status === 409){
+        const err = new Error("conflict");
+        err.conflict = true;
+        throw err;
+      }
       if(!res.ok){
         const txt = await res.text().catch(()=> "");
         throw new Error("Save failed: " + txt);
@@ -93,6 +102,7 @@
 
     async function loadSavedIntoEditor(){
       const data = await apiGetTemplate();
+      loadedUpdatedAt = data ? data.updated_at : null;
       if (data && data.design_json){
         unlayer.loadDesign(data.design_json);
         return;
@@ -108,9 +118,23 @@
     function saveTemplate(){
       setStatus("Exporting…");
       unlayer.exportHtml(async function(data){
+        const payload = { design_json: data.design, html: data.html, base_updated_at: loadedUpdatedAt };
         try{
           setStatus("Saving…");
-          await apiSaveTemplate({ design_json: data.design, html: data.html });
+          let res;
+          try{
+            res = await apiSaveTemplate(payload);
+          }catch(e){
+            if(!e.conflict) throw e;
+            const overwrite = confirm(
+              "Someone else saved this template after you opened it.\n\n" +
+              "OK = overwrite it with your version\n" +
+              "Cancel = keep theirs (then click 'Reload saved' to see it)"
+            );
+            if(!overwrite){ setStatus("Not saved (someone else saved first)"); return; }
+            res = await apiSaveTemplate({ ...payload, force: true });
+          }
+          loadedUpdatedAt = res.updated_at;
           setStatus("Saved ✅");
         }catch(e){
           console.error(e);
@@ -175,5 +199,6 @@
 
     initEditor();
   </script>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>
