@@ -31,7 +31,7 @@ class FakeSheets:
     def info(self):
         return {"sheet_id": "FAKESHEET", "name": "Fake", "tz": self.tz}
 
-    def read_tabs(self, titles):
+    def read_tabs(self, titles, raw_dates=False):
         self.calls.append(("read_tabs", tuple(titles)))
         out = {}
         for t in titles:

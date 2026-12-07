@@ -19,6 +19,7 @@ from ..repository import (
     reset_repo,
     split_connection_link,
 )
+from ..repository.repo import QR_PLACEHOLDER
 
 bp = Blueprint("main", __name__)
 
@@ -106,6 +107,29 @@ def install_update():
                            message="The new version is being installed. This page reloads by itself in "
                                    "about 20 seconds; if it doesn't, open Artist Database again.",
                            reload_after=20)
+
+
+@bp.route("/qr-form", methods=["GET", "POST"])
+def qr_form():
+    """Set the Google Form that QR codes on box labels open (stored in the Sheet, so it's the same for everyone)."""
+    repo = get_repo()
+    error, saved = None, False
+    if request.method == "POST":
+        url = (request.form.get("url") or "").strip()
+        if request.form.get("remove"):
+            repo.set_qr_form_url("")
+            saved = True
+        elif not url.startswith("https://docs.google.com/forms/"):
+            error = "That isn't a Google Form link. It should start with https://docs.google.com/forms/"
+        elif QR_PLACEHOLDER not in url:
+            error = (f"The link doesn't contain {QR_PLACEHOLDER}. In the form's pre-filled link, type "
+                     f"{QR_PLACEHOLDER} as the answer to the Artwork question (step 5).")
+        else:
+            repo.set_qr_form_url(url)
+            saved = True
+    sample = repo.latest_artwork()
+    return render_template("qr_form.html", current=repo.qr_form_url(), error=error, saved=saved,
+                           placeholder=QR_PLACEHOLDER, test_url=repo.qr_url(sample) if sample else None)
 
 
 @bp.route("/ping")

@@ -183,6 +183,14 @@ def test_write_with_expectations_is_all_or_nothing(gs):
     assert gs.page.evaluate("_store.locks") >= 3  # writes ran under the lock
 
 
+def test_raw_dates_are_iso(gs):
+    ok(gs("add_tab", title="Form Responses 1"))
+    gs.page.evaluate("""_ss.sheets.find(s => s.getName() === 'Form Responses 1')._sh.data =
+        [['Timestamp', 'Artwork'], [new Date(Date.UTC(2026, 11, 2, 11, 0, 0)), 'A1']]""")
+    raw = ok(gs("read_tabs", titles=["Form Responses 1"], raw_dates=True))["Form Responses 1"]
+    assert raw[1] == ["2026-12-02T11:00:00.000Z", "A1"]
+
+
 def test_protect_column(gs):
     gid = ok(gs("add_tab", title="Artworks"))
     ok(gs("protect_column", gid=gid, col=1, description="IDs"))

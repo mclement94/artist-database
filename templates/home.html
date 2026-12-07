@@ -23,7 +23,8 @@
       </div>
 
       <p class="muted" style="margin-top:18px;">
-        Saving as <strong>{{ user }}</strong> (set <code>USER_NAME</code> in .env to change) ·
+        Saving as <strong>{{ user }}</strong> (set <code>USER_NAME</code> in the settings file to change) ·
+        <a href="{{ url_for('main.qr_form') }}">QR codes on box labels</a> ·
         <a href="{{ url_for('main.connection') }}">Connect another computer</a>
       </p>
     </div>

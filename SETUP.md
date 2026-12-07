@@ -98,9 +98,13 @@ The certificate and print designers work the same way: if someone saved a design
 
 ## QR codes on box labels
 
-The app only runs on your own computer, so a QR code can't lead to it. Instead, the QR code opens the artwork's row in the Google Sheet. The person scanning needs access to the Sheet. If someone re-sorts the Sheet, the link may point to a different row, so the label also shows the artwork ID.
+Scanning a box label can open a **Google Form** with the artwork already filled in. Whoever has the box (a mover, a gallery, someone in storage) types where it is now, from their phone, without the app. Their answer shows up in the artwork's location history in the app.
 
-Labels printed before this change point to the old Render website. They stop working once Render is switched off.
+To set it up (once, about 5 minutes): on the app's home page, click **QR codes on box labels** and follow the steps there. You create the form, link it to the Sheet, and paste its pre-filled link into the app. It's stored in the Sheet, so every computer uses it automatically.
+
+Without a form, the QR code opens the artwork's row in the Google Sheet.
+
+Labels that are already printed keep pointing where they did. Labels printed before the move to Google point to the old Render website and stop working once Render is switched off.
 
 ---
 

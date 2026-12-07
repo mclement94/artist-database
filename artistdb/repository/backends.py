@@ -127,8 +127,9 @@ class ScriptSheets:
     def add_tab(self, title: str, hidden: bool = False) -> int:
         return self.c.call("add_tab", title=title, hidden=hidden)
 
-    def read_tabs(self, titles: list) -> dict:
-        data = self.c.call("read_tabs", titles=list(titles))
+    def read_tabs(self, titles: list, raw_dates: bool = False) -> dict:
+        """Cell values as shown in the Sheet; with raw_dates, real dates come as ISO (UTC) text."""
+        data = self.c.call("read_tabs", titles=list(titles), raw_dates=raw_dates)
         return {t: [["" if c is None else str(c) for c in row] for row in rows] for t, rows in data.items()}
 
     def write_cells(self, tab: str, cells: list, expect: list = None):

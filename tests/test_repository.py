@@ -353,3 +353,36 @@ def test_european_prices():
         assert parse_price(text) == expected, text
     a = Artwork(id="1", price="3.500€")
     assert format_eur(a.exc_vat) == "€ 3.500,00" and format_eur(a.inc_vat) == "€ 3.710,00"
+
+
+def test_qr_form_link_and_answers(repo, fakes):
+    sheets, _ = fakes
+    aid = repo.create_artwork(values(title="Catchers I"))
+    art = repo.get_artwork(aid)
+    assert "docs.google.com/spreadsheets" in repo.qr_url(art)        # no form yet: the Sheet row
+    assert repo.location_logs(aid) == []
+
+    form = "https://docs.google.com/forms/d/e/F/viewform?usp=pp_url&entry.1=XXXX"
+    repo.set_qr_form_url(form)
+    assert repo.qr_url(art) == form.replace("XXXX", f"{aid}%20%E2%80%93%20Catchers%20I")
+
+    # Google adds the answers tab when the form is linked (any name/language)
+    repo.add_location(aid, "Studio", changed_at="2026-01-01 09:00:00")
+    sheets.add_tab("Formulierreacties 1")
+    sheets.data["Formulierreacties 1"] = [
+        ["Tijdstempel", "Artwork", "Location", "Note", "E-mailadres"],
+        ["2026-12-02T11:00:00.000Z", f"{aid.lower()} – Catchers I", "Storage B", "shelf 3", "bob@example.com"],
+        ["2026-12-02T12:00:00.000Z", "", "no artwork: ignored", "", ""],
+    ]
+    repo.refresh()
+    logs = repo.location_logs(aid)
+    assert [(l.location, l.changed_by) for l in logs] == [("Storage B", "bob@example.com"), ("Studio", "alice")]
+    assert logs[0].changed_at.strftime("%Y-%m-%d %H:%M") == "2026-12-02 11:00" and logs[0].note == "shelf 3"
+
+
+def test_qr_form_shared_through_the_sheet(repo, fakes, tmp_path):
+    from artistdb.repository import Repository
+    sheets, drive = fakes
+    repo.set_qr_form_url("https://docs.google.com/forms/d/e/F/viewform?entry.1=XXXX")
+    other = Repository(sheets, drive, image_cache_dir=str(tmp_path / "c2"), user_name="bob")  # a colleague
+    assert other.qr_form_url().endswith("entry.1=XXXX")

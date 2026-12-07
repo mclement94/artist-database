@@ -39,7 +39,7 @@ def _qr_data_uri(url: str) -> str:
 def tags(artwork, artist_name: str) -> dict:
     """Every merge tag the designers offer, for one artwork."""
     repo = get_repo()
-    box_url = repo.sheet_row_url(artwork.id)  # where the QR code on a box label leads
+    box_url = repo.qr_url(artwork)  # where the QR code on a box label leads (the QR form, if set)
     images = [repo.image_data_uri(i) for i in artwork.images[:5]]
     text = {
         "artist_name": artist_name, "artwork_title": artwork.title, "year": artwork.year,

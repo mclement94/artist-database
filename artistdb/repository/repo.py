@@ -5,7 +5,8 @@ The Repository: the only place that reads or writes the shared data.
   Google Sheet (single source of truth)
     Artworks     one row per artwork, found by its `id` column
     LocationLog  append-only history of box locations
-    _meta        hidden; IDs of the Drive folders below
+    _meta        hidden; IDs of the Drive folders below, the QR form link
+    (a tab made by the QR Google Form, if linked: read as extra location history)
 
   Drive folder "Artist Database files" (next to the Sheet)
     images/  templates/  _trash/
@@ -24,12 +25,14 @@ import secrets
 import threading
 import time
 from datetime import datetime, timezone
+from urllib.parse import quote
 
-from ..models import ARTWORK_FIELDS, EDITABLE_FIELDS, LOG_FIELDS, TIME_FORMAT, Artwork, LocationLog, truthy
+from ..models import ARTWORK_FIELDS, EDITABLE_FIELDS, LOG_FIELDS, TIME_FORMAT, Artwork, LocationLog, parse_time, truthy
 from .backends import StorageError, WriteConflict
 
 ARTWORKS, LOGS, META = "Artworks", "LocationLog", "_meta"
 ID_PROTECTION = "Artwork IDs: do not edit (the app finds rows by this ID)"
+QR_PLACEHOLDER = "XXXX"  # in the Form's pre-filled link, where the artwork goes
 _FILE_ID = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 _ID_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I
 
@@ -98,6 +101,14 @@ def _to_dicts(rows):
     headers = [h.strip() for h in rows[0]]
     return headers, [(i, {h: (r[j] if j < len(r) else "") for j, h in enumerate(headers) if h})
                      for i, r in enumerate(rows[1:], start=2)]
+
+
+def _form_columns(headers):
+    """Column numbers of a QR form answers tab ({artwork, location, note, email}), or None if it isn't one."""
+    find = lambda *words: next((i for i, h in enumerate(headers) if any(w in str(h).lower() for w in words)), None)
+    cols = {"artwork": find("artwork", "kunstwerk"), "location": find("location", "locatie", "where", "waar"),
+            "note": find("note", "notitie", "opmerking"), "email": find("mail")}
+    return cols if cols["artwork"] is not None and cols["location"] is not None else None
 
 
 def _retry_if_sheet_changed(method):
@@ -193,7 +204,8 @@ class Repository:
             if self._snapshot and time.time() - self._snapshot_at < self.cache_seconds:
                 return self._snapshot
             self.ensure_setup()
-            data = self.sheets.read_tabs([ARTWORKS, LOGS])
+            data = self.sheets.read_tabs([ARTWORKS, LOGS, META])
+            self._meta.update({r[0]: r[1] for r in data[META][1:] if len(r) >= 2 and r[0]})
             if self._adopt_rows(_to_dicts(data[ARTWORKS])):
                 data[ARTWORKS] = self.sheets.read_tabs([ARTWORKS])[ARTWORKS]
             art_rows, log_rows = _to_dicts(data[ARTWORKS])[1], _to_dicts(data[LOGS])[1]
@@ -203,6 +215,7 @@ class Repository:
                 "rows_without_id": sum(1 for _, d in art_rows if not d.get("id", "").strip() and any(d.values())),
                 "duplicate_ids": sorted({i for i in ids if i and ids.count(i) > 1}),
                 "logs": [LocationLog.from_row(d) for _, d in log_rows if d.get("artwork_id", "").strip()],
+                "form_logs": None,  # read on first use (only the box and detail pages need them)
                 "loaded_at": now_str(),
             }
             self._snapshot_at = time.time()
@@ -236,8 +249,64 @@ class Repository:
         return self._load()["loaded_at"]
 
     def location_logs(self, artwork_id) -> list:
-        logs = [l for l in self._load()["logs"] if l.artwork_id == str(artwork_id)]
+        """Locations logged in the app and through the QR form, newest first."""
+        snap = self._load()
+        if snap["form_logs"] is None:
+            snap["form_logs"] = self._read_form_logs()
+        logs = [l for l in snap["logs"] + snap["form_logs"] if l.artwork_id == str(artwork_id)]
         return sorted(logs, key=lambda l: l.changed_at or datetime.min, reverse=True)
+
+    # ------------------------------------------------------------------ QR form
+
+    def qr_form_url(self) -> str:
+        """The Google Form's pre-filled link (shared by everyone through the Sheet), or ""."""
+        self._load()
+        return self._meta.get("qr_form_url", "")
+
+    def set_qr_form_url(self, url: str):
+        self.ensure_setup()
+        self._set_meta("qr_form_url", url)
+        self._form_tab = None
+        self._invalidate()
+
+    def qr_url(self, artwork) -> str:
+        """Where the QR code on a box label leads: the form with this artwork filled in, else its Sheet row."""
+        form = self.qr_form_url()
+        if not form:
+            return self.sheet_row_url(artwork.id)
+        label = f"{artwork.id} – {artwork.title}" if artwork.title else artwork.id
+        return form.replace(QR_PLACEHOLDER, quote(label))
+
+    _form_tab = None
+
+    def _read_form_logs(self) -> list:
+        """Answers of the QR form, from the tab Google adds when the form is linked to this Sheet."""
+        if not self.qr_form_url():
+            return []
+        try:
+            if self._form_tab:
+                rows = self.sheets.read_tabs([self._form_tab], raw_dates=True)[self._form_tab]
+            else:
+                others = [t for t in self.sheets.tabs() if t not in (ARTWORKS, LOGS, META)]
+                data = self.sheets.read_tabs(others, raw_dates=True) if others else {}
+                self._form_tab, rows = next(((t, r) for t, r in data.items() if r and _form_columns(r[0])),
+                                            (None, []))
+        except StorageError:
+            return []
+        cols = _form_columns(rows[0]) if rows else None
+        if not cols:
+            self._form_tab = None  # renamed or removed: look again next time
+            return []
+        logs = []
+        for i, r in enumerate(rows[1:], start=2):
+            cell = lambda key: r[cols[key]].strip() if cols.get(key) is not None and cols[key] < len(r) else ""
+            m = re.match(r"\s*([A-Za-z0-9]+)", cell("artwork"))
+            artwork_id = m.group(1).upper() if m else ""
+            if artwork_id and cell("location"):
+                logs.append(LocationLog(log_id=f"F{i}", artwork_id=artwork_id, location=cell("location"),
+                                        note=cell("note"), changed_at=parse_time(r[0]),
+                                        changed_by=cell("email") or "QR form"))
+        return logs
 
     def current_location(self, artwork_id):
         return next(iter(self.location_logs(artwork_id)), None)

@@ -290,3 +290,16 @@ def test_version_compare(monkeypatch):
     for tag, newer in (("v1.2.0", False), ("v1.1.9", False), ("v1.10.0", True), ("v2.0.0", True)):
         monkeypatch.setattr(updater.requests, "get", lambda *a, **k: R(tag))
         assert bool(updater.latest()) == newer, tag
+
+
+def test_qr_form_page(client, repo):
+    add(client, title="Box me")
+    assert b"Set it up" in client.get("/qr-form").data
+    r = client.post("/qr-form", data={"url": "https://example.com/form"})
+    assert b"a Google Form link" in r.data and not repo.qr_form_url()
+    r = client.post("/qr-form", data={"url": "https://docs.google.com/forms/d/e/F/viewform?entry.1=abc"})
+    assert b"XXXX" in r.data and not repo.qr_form_url()
+    r = client.post("/qr-form", data={"url": "https://docs.google.com/forms/d/e/F/viewform?entry.1=XXXX"})
+    assert b"Saved" in r.data and b"Try it" in r.data and "entry.1=" in repo.qr_form_url()
+    client.post("/qr-form", data={"remove": "1"})
+    assert repo.qr_form_url() == ""

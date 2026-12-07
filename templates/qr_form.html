@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>QR codes on box labels</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h2>QR codes on box labels</h2>
+
+      {% if saved %}<p style="padding:10px 12px; border-radius:10px; background:#e9f7ef;">✅ Saved. New box labels use it, on every computer.</p>{% endif %}
+      {% if error %}<p style="padding:10px 12px; border-radius:10px; background:#fdecec;">⚠️ {{ error }}</p>{% endif %}
+
+      {% if current %}
+        <p>Scanning a box label opens your <strong>Google Form</strong> with the artwork already filled in.
+           The person fills in where the box is now. The answer shows up in the artwork's location history in the app.</p>
+        {% if test_url %}<p><a class="btn" href="{{ test_url }}" target="_blank">Try it: open the form for the latest artwork</a></p>{% endif %}
+      {% else %}
+        <p>Right now, scanning a box label opens the artwork's row in the Google Sheet.
+           Set up a <strong>Google Form</strong> instead: anyone who scans the box can then tell where it is now,
+           from their phone, without the app.</p>
+      {% endif %}
+
+      <h3>{% if current %}Change the form{% else %}Set it up (once, about 5 minutes){% endif %}</h3>
+      <ol>
+        <li>Go to <a href="https://forms.google.com" target="_blank">forms.google.com</a> and start a <strong>Blank form</strong>. Call it for example <em>Where is this artwork?</em></li>
+        <li>Add these questions (names matter, the app looks for these words):
+          <ul>
+            <li><strong>Artwork</strong>: Short answer, required</li>
+            <li><strong>Location</strong>: Short answer, required</li>
+            <li><strong>Note</strong>: Paragraph, optional</li>
+          </ul>
+        </li>
+        <li>Open the <strong>Responses</strong> tab → <strong>Link to Sheets</strong> → <strong>Select existing spreadsheet</strong> → choose the Artist Database Sheet. Google adds a tab with the answers. Don't rename its column headers.</li>
+        <li>Optional: under <strong>Settings → Responses</strong>, turn on <em>Collect email addresses</em> to see who logged a location. People then need a Google account to answer.</li>
+        <li>Click <strong>⋮</strong> (top right) → <strong>Get pre-filled link</strong>. Type <code>{{ placeholder }}</code> as the answer to <strong>Artwork</strong>, then click <strong>Get link</strong> → <strong>Copy link</strong>.</li>
+        <li>Paste that link here and click <strong>Save</strong>:</li>
+      </ol>
+
+      <form method="post">
+        <input name="url" value="{{ current }}" placeholder="https://docs.google.com/forms/d/e/…/viewform?usp=pp_url&entry.…={{ placeholder }}"
+               style="width:100%; padding:10px; font-size:13px;" required>
+        <p><button class="btn" type="submit">Save</button></p>
+      </form>
+      {% if current %}
+        <form method="post" onsubmit="return confirm('Stop using the form? New box labels will open the Sheet row again.');">
+          <input type="hidden" name="remove" value="1">
+          <p><button class="btn" type="submit">Stop using the form</button></p>
+        </form>
+      {% endif %}
+
+      <p class="muted">Labels that are already printed keep pointing where they did. Print new labels to use the form.</p>
+      <p><a class="btn" href="{{ url_for('main.home') }}">← Home</a></p>
+    </div>
+  </div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
